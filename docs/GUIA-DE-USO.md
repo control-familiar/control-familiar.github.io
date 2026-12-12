@@ -100,7 +100,8 @@ Pensado para el celular: el botón flotante **+ Efectivo** (abajo a la derecha) 
 - **Quién lo cargó:** al editar un movimiento, debajo del título dice quién lo cargó y cuándo (*Cargado por Ana el 31/10/2026 a las 17:45*). Lo pone la base y no se puede cambiar. En los cargados antes de noviembre de 2026 dice solo cuándo.
 - **Edición múltiple:** seleccioná varios movimientos y editalos en lote (por ejemplo, asignarles la misma categoría).
 - **Agrupar tarjeta:** los consumos de un mismo resumen se pueden agrupar y desplegar.
-- **Exportar a Excel** lo filtrado.
+- **Exportar a Excel** lo filtrado. Centro, Categoría, Subcategoría y Tarjeta tienen listas desplegables con lo que ya existe; en Categoría y Subcategoría también podés escribir una nueva (Excel avisa que no está en la lista: elegí *Sí* para seguir).
+- **Subir Excel editado:** volvé a subir ese mismo archivo con cambios y se aplican a los movimientos. Antes de guardar, la app muestra solo lo que cambia (campo por campo), las filas nuevas (las que agregaste sin ID) y los movimientos que se van a **borrar** (los que estaban en el archivo y sacaste); destildá lo que no quieras aplicar. Las categorías y subcategorías que no existen se crean. Las filas con errores (fecha inválida, centro inexistente, ingreso y egreso a la vez, falta el monto...) se listan con su número de fila y no se aplican. No toques la columna *ID*. Lo que dice el Excel gana, aunque alguien haya cambiado ese movimiento en la app después de exportarlo.
 - Las ventas de USDT muestran un botón para **facturar con ARCA** (ver [sección 11](#11-usdt)).
 
 ## 6. Importar resúmenes

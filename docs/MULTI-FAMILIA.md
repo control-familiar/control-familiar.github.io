@@ -260,6 +260,29 @@ vencimiento más, que se marca pagado, salteado o se deja pendiente. No es parte
   muestra recién al volver a entrar.
 - Migración: `migrations/2026-11-01_auditoria_movimientos.sql`.
 
+## Excel de movimientos editado (X1–X6)
+
+Exportar los movimientos filtrados, editarlos en Excel y volver a subir el archivo para que se apliquen.
+
+- **Export (X5):** columna `ID (no tocar)` al final; desplegables con las opciones de una hoja oculta `Listas`:
+  Centro (no deja otro valor: los centros se crean en ABM), Categoría y Subcategoría (solo advierten: se puede
+  escribir una nueva), Tarjeta (Sí/No, si la función está prendida). Subcategoría lista todas, sin depender de la
+  categoría (X3). Hoja muy oculta `IDs exportados` con lo que se exportó. Se arma en `armarExcelMovimientos()`.
+- **Subida (X6):** botón "Subir Excel editado" en Movimientos (`analizarExcelMovimientos()` + `aplicarExcelEditado()`).
+  Vista previa con solo lo que cambia, campo por campo, un tilde por fila, y aparte lo que se va a crear y las
+  filas con errores (no se aplican).
+- **X1:** se aplica cualquier cambio en cualquier movimiento, también los vinculados (compra/venta de dólares,
+  transferencia automática, cuotas): no se recalcula el vínculo.
+- **X2:** fila sin ID = movimiento nuevo; ID que estaba en `IDs exportados` y ya no está en la hoja = se borra
+  (aparece en la vista previa, en rojo, con su tilde). Sin esa hoja no se borra nada. Lo que no se exportó no se toca.
+- **X3:** nombres comparados sin mayúsculas, acentos ni espacios de más. Categoría que no existe → se crea (tipo
+  Normal); subcategoría que no existe en esa categoría → se crea en ella (si existe en otra, se avisa).
+- **X4:** gana el Excel, sin comparar con cambios hechos en la app después de exportar.
+- Validaciones por fila: fecha dd/mm/aaaa válida, centro existente (vacío solo con fecha futura), categoría,
+  contraparte y un solo monto (ingreso o egreso); en movimientos existentes, un campo que ya estaba vacío puede
+  seguir vacío. ID repetido o que no es de la familia → error. Solo movimientos en pesos (los de dólares no se exportan).
+- El superadmin no ve el botón (solo lectura, Q1).
+
 ## Backup (D9)
 
 - El backup diario a Drive es **global** (toda la base, con la service role key), y solo existe a nivel
@@ -532,6 +555,12 @@ Fuera de las fases: **vencimientos recurrentes** (V1–V6) ✅ hecho.
 | V4 | Categoría en vencimientos | Sí, en la plantilla y en cada vencimiento; el movimiento al pagar sale categorizado |
 | V5 | "Este mes no se paga" | Estado `salteado`, solo para ese mes (se puede volver a pendiente) |
 | V6 | Movimiento ya cargado | Aviso en la lista y en el modal de pagar (mismo mes + categoría/subcategoría, egreso); sin vincular |
+| X1 | Excel editado: qué se aplica | Todo, en todos los movimientos (también vinculados) |
+| X2 | Excel editado: filas agregadas / sacadas | Sin ID = nuevo; sacada = se borra (solo lo exportado, con tilde en la vista previa) |
+| X3 | Excel: desplegable de Subcategoría | Todas las subcategorías; se valida al subir y lo que no existe se crea |
+| X4 | Excel editado: conflictos | Gana el Excel |
+| X5 | Export a Excel | Columna ID, desplegables (hoja oculta `Listas`) y hoja de IDs exportados |
+| X6 | Dónde se sube | Botón en Movimientos; vista previa de cambios con tilde por fila |
 | A1 | Auditoría | Solo movimientos: quién y cuándo se cargó (lo pone un trigger); sin historial de cambios ni borrados |
 | S1 | Superadmin sobre datos | Solo lectura (sí edita configuración) |
 | S2 | Interfaz del superadmin | Misma app + selector + pestaña Administración |

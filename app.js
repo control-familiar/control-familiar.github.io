@@ -24,7 +24,7 @@ var sb = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_A
 }) : null;
 
 var STATE = { centros: [], categorias: [], subcategorias: [], movimientos: [], vencimientos: [], vencRecurrentes: [], vencDraft: null, usdtMovimientos: [], movimientosUsd: [], deudas: [], facturas: [], configuracion: [], facturaLoadingId:null, activeTab: 'resumen', editing: null, ready:false,
-  importEntidad:'mp', importBanco:'nacion', importVencimiento:'', importTarjetaMarca:'', importRaw:'', importArchivoNombre:'', importArchivoFilas:null, importPreview:null, importPreviewExcel:null, importMsg:null,
+  importEntidad:'mp', importBanco:'nacion', importVencimiento:'', importTarjetaMarca:'', importRaw:'', importArchivoNombre:'', importArchivoFilas:null, excelEditado:null, excelEditadoMsg:null, importPreview:null, importPreviewExcel:null, importMsg:null,
   bulkColorCatMsg:null, bulkColorCatAbierto:false, confirmState:null, subDeleteState:null, vencPagarState:null, movFormMsg:null, movFieldErrors:null,
   filtros:{centro:[], categoria:[], subcategoria:[], mes:[], dia:'', texto:'', soloIncompletos:false, soloTarjeta:false},
   resumenFiltros:{centro:[], categoria:[], mes:[fechaHoyISO().slice(0,7)], vista:'categoria'}, filtrosResumenAbiertos:null, multiSelectAbierto:null, multiSelectBusqueda:'', abmSubTab:'categorias', grillaRango:'3m',
@@ -1737,19 +1737,291 @@ function valorCeldaXlsx(v){
   }
   return v;
 }
-function leerFilasXlsx(buffer){
+// Todas las hojas (también las ocultas), como [{nombre, filas}]. Las filas vacías no vienen.
+function leerHojasXlsx(buffer){
   var wb = new window.ExcelJS.Workbook();
   return wb.xlsx.load(buffer).then(function(){
-    var hoja = wb.worksheets[0];
-    var filas = [];
-    if(!hoja) return filas;
-    hoja.eachRow({includeEmpty:false}, function(row){
-      var fila = [];
-      for(var c=1; c<row.values.length; c++) fila.push(valorCeldaXlsx(row.values[c]));
-      filas.push(fila);
+    return wb.worksheets.map(function(hoja){
+      var filas = [];
+      hoja.eachRow({includeEmpty:false}, function(row){
+        var fila = [];
+        for(var c=1; c<row.values.length; c++) fila.push(valorCeldaXlsx(row.values[c]));
+        filas.push(fila);
+      });
+      return { nombre: hoja.name, filas: filas };
     });
-    return filas;
   });
+}
+function leerFilasXlsx(buffer){
+  return leerHojasXlsx(buffer).then(function(hojas){ return hojas.length ? hojas[0].filas : []; });
+}
+
+// ===================== EXCEL DE MOVIMIENTOS EDITADO (X1–X6) =====================
+// "Exportar a Excel" (Movimientos) agrega la columna ID, listas desplegables y una hoja oculta con los IDs
+// exportados. "Subir Excel editado" compara el archivo con lo que hay: fila con ID = editar ese movimiento,
+// sin ID = movimiento nuevo, ID exportado que ya no está = borrarlo (X2). Se aplica todo lo cambiado,
+// también en movimientos vinculados (X1), y el Excel gana aunque el movimiento haya cambiado en la app
+// después de exportar (X4). Categorías y subcategorías que no existen se crean (X3).
+var HOJA_IDS_EXPORTADOS = 'IDs exportados';
+var HOJA_LISTAS_EXPORT = 'Listas';
+function claveNombre(s){
+  return String(s==null?'':s).normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\s+/g,' ').trim().toLowerCase();
+}
+function redondearCentavos(n){ return Math.round((Number(n)||0)*100)/100; }
+var CAMPOS_EXCEL_MOV = [
+  {campo:'fecha', etiqueta:'Fecha'}, {campo:'centroId', etiqueta:'Centro'}, {campo:'categoria', etiqueta:'Categoría'},
+  {campo:'subcategoria', etiqueta:'Subcategoría'}, {campo:'proveedor', etiqueta:'Contraparte'}, {campo:'detalle', etiqueta:'Detalle'},
+  {campo:'ingreso', etiqueta:'Ingreso'}, {campo:'egreso', etiqueta:'Egreso'}, {campo:'tarjeta', etiqueta:'Tarjeta'},
+  {campo:'tarjetaMarca', etiqueta:'Marca tarjeta'}, {campo:'cuotas', etiqueta:'Cuotas'}
+];
+// Valor de un campo para mostrar y comparar: categoría y subcategoría por nombre (pueden ser nuevas).
+function valorCampoExcelMov(m, campo){
+  if(campo==='categoria') return m.categoriaNombre!=null ? m.categoriaNombre : (m.categoriaId ? nombreCategoria(m.categoriaId) : '');
+  if(campo==='subcategoria') return m.subcategoriaNombre!=null ? m.subcategoriaNombre : (m.subcategoriaId ? nombreSubcategoria(m.subcategoriaId) : '');
+  if(campo==='ingreso' || campo==='egreso') return redondearCentavos(m[campo]);
+  if(campo==='tarjeta') return !!m.tarjeta;
+  return m[campo]==null ? '' : String(m[campo]);
+}
+function textoCampoExcelMov(m, campo){
+  var v = valorCampoExcelMov(m, campo);
+  if(campo==='fecha') return fechaISOaDDMMAAAA(v) || v;
+  if(campo==='centroId') return v ? nombreCentro(v) : '';
+  if(campo==='ingreso' || campo==='egreso') return v ? fmtMonto(v) : '';
+  if(campo==='tarjeta') return v ? 'Sí' : 'No';
+  return v;
+}
+function mismoValorExcelMov(campo, a, b){
+  if(campo==='categoria' || campo==='subcategoria') return claveNombre(a)===claveNombre(b);
+  if(campo==='proveedor' || campo==='detalle' || campo==='tarjetaMarca' || campo==='cuotas') return String(a).trim()===String(b).trim();
+  return a===b;
+}
+
+// El libro de "Exportar a Excel" (Movimientos): una fila por movimiento, Totales y lo de X5.
+function armarExcelMovimientos(listaExport, f){
+  var workbook = new ExcelJS.Workbook();
+  var sheet = workbook.addWorksheet('Movimientos');
+  sheet.views = [{ state:'frozen', ySplit:1 }];
+  sheet.columns = [
+    { header:'Fecha', key:'fecha', width:12 },
+    { header:'Centro de Costo', key:'centro', width:22 },
+    { header:'Categoría', key:'categoria', width:20 },
+    { header:'Subcategoría', key:'subcategoria', width:20 },
+    { header:'Contraparte', key:'proveedor', width:24 },
+    { header:'Detalle', key:'detalle', width:30 },
+    { header:'Ingreso', key:'ingreso', width:14 },
+    { header:'Egreso', key:'egreso', width:14 },
+    { header:'Tarjeta', key:'tarjeta', width:10 },
+    { header:'Marca tarjeta', key:'marca', width:14 },
+    { header:'Cuotas', key:'cuotas', width:10 },
+    { header:'ID (no tocar)', key:'id', width:38 }
+  ];
+  sheet.getRow(1).font = { bold:true };
+  sheet.getColumn('id').font = { color:{argb:'FF999999'} };
+
+  var COLOR_TARJETA = 'FFFCE8B2'; // amarillo suave: marca los movimientos con tarjeta, agrupados por fecha+centro+marca en la tabla de la app
+  listaExport.forEach(function(m){
+    var fila = sheet.addRow({
+      fecha: fechaISOaDDMMAAAA(m.fecha) || m.fecha || '',
+      centro: nombreCentro(m.centroId),
+      categoria: nombreCategoria(m.categoriaId),
+      subcategoria: m.subcategoriaId ? nombreSubcategoria(m.subcategoriaId) : '',
+      proveedor: m.proveedor || '',
+      detalle: m.detalle || '',
+      ingreso: Number(m.ingreso) || null,
+      egreso: Number(m.egreso) || null,
+      tarjeta: m.tarjeta ? 'Sí' : 'No',
+      marca: m.tarjetaMarca || '',
+      cuotas: m.cuotas || '',
+      id: m.id
+    });
+    fila.getCell('ingreso').numFmt = '#,##0.00';
+    fila.getCell('egreso').numFmt = '#,##0.00';
+    if(m.tarjeta){
+      fila.eachCell(function(celda){ celda.fill = { type:'pattern', pattern:'solid', fgColor:{argb:COLOR_TARJETA} }; });
+    }
+  });
+
+  var totalIngresoExport = listaExport.reduce(function(s,m){ return cuentaEnTotalesMovimientos(m, f.categoria) ? s + (Number(m.ingreso)||0) : s; },0);
+  var totalEgresoExport = listaExport.reduce(function(s,m){ return cuentaEnTotalesMovimientos(m, f.categoria) ? s + (Number(m.egreso)||0) : s; },0);
+  var hayControlExcluido = listaExport.some(function(m){ return esTipoCategoria(m.categoriaId,'control') && !cuentaEnTotalesMovimientos(m, f.categoria); });
+  var filaTotales = sheet.addRow({ detalle:'Totales (sin TEC'+(hayControlExcluido?' ni Solo control':'')+')', ingreso:totalIngresoExport, egreso:totalEgresoExport });
+  filaTotales.font = { bold:true };
+  filaTotales.getCell('ingreso').numFmt = '#,##0.00';
+  filaTotales.getCell('egreso').numFmt = '#,##0.00';
+  agregarListasYIdsExport(workbook, sheet, listaExport);
+  return workbook;
+}
+
+// Export (X5): desplegables en Centro, Categoría, Subcategoría y Tarjeta, con las opciones de una hoja
+// "Listas" oculta. En Categoría y Subcategoría la validación solo advierte, así se puede escribir una nueva;
+// en Centro y Tarjeta no deja otro valor. La hoja oculta "IDs exportados" dice qué se exportó, para saber
+// qué se borró. Se cubren filas de más, por si se agregan movimientos al final.
+function agregarListasYIdsExport(workbook, sheet, listaExport){
+  var listas = workbook.addWorksheet(HOJA_LISTAS_EXPORT, { state:'hidden' });
+  var ordenar = function(a, b){ return a.localeCompare(b, 'es', {sensitivity:'base'}); };
+  var centros = STATE.centros.map(function(c){ return nombreCentro(c.id); }).sort(ordenar);
+  var categorias = STATE.categorias.map(function(c){ return c.nombre; }).sort(ordenar);
+  var subcategorias = STATE.subcategorias.map(function(x){ return x.nombre; })
+    .filter(function(n, i, arr){ return arr.findIndex(function(o){ return claveNombre(o)===claveNombre(n); })===i; }).sort(ordenar);
+  var columnas = [centros, categorias, subcategorias, ['Sí', 'No']];
+  columnas.forEach(function(valores, c){ valores.forEach(function(v, i){ listas.getCell(i+1, c+1).value = v; }); });
+  var ultimaFila = listaExport.length + 1 + 200;
+  function validar(clave, letraLista, cantidad, soloAdvertir, mensaje){
+    if(!cantidad) return;
+    var letra = sheet.getColumn(clave).letter;
+    var validacion = { type:'list', allowBlank:true, formulae:[HOJA_LISTAS_EXPORT+'!$'+letraLista+'$1:$'+letraLista+'$'+cantidad],
+      showErrorMessage:true, errorStyle: soloAdvertir ? 'warning' : 'stop', errorTitle:'Valor fuera de la lista', error:mensaje };
+    for(var f=2; f<=ultimaFila; f++) sheet.getCell(letra+f).dataValidation = validacion;
+  }
+  validar('centro', 'A', centros.length, false, 'Elegí un centro de costo de la lista (los centros nuevos se crean en ABM).');
+  validar('categoria', 'B', categorias.length, true, 'Esta categoría no existe: se va a crear al subir el archivo.');
+  validar('subcategoria', 'C', subcategorias.length, true, 'Esta subcategoría no existe en esta categoría: se va a crear al subir el archivo.');
+  if(funcionActiva('tarjetas')) validar('tarjeta', 'D', 2, false, 'En Tarjeta va "Sí" o "No".');
+  var ids = workbook.addWorksheet(HOJA_IDS_EXPORTADOS, { state:'veryHidden' });
+  listaExport.forEach(function(m, i){ ids.getCell(i+1, 1).value = m.id; });
+}
+
+// hojas: [{nombre, filas}] (leerHojasXlsx). Devuelve {error} o el análisis para la vista previa:
+// cambios [{key, fila, movId, despues, campos}], nuevos [{key, fila, mov}], borrados [{key, movId}],
+// errores [{fila, texto}], sinCambios, crear {categorias:[nombre], subcategorias:[{categoria, nombre, existeEn}]}.
+function analizarExcelMovimientos(hojas){
+  var hoja = null, iEnc = -1, col = null;
+  hojas.forEach(function(h){
+    if(hoja) return;
+    for(var i=0; i<Math.min(h.filas.length, 10); i++){
+      var enc = (h.filas[i]||[]).map(claveNombre);
+      var iId = enc.findIndex(function(t){ return t==='id' || t.indexOf('id ')===0; });
+      if(iId!==-1 && enc.indexOf('fecha')!==-1){
+        hoja = h; iEnc = i;
+        col = { id:iId, fecha:enc.indexOf('fecha'), centro:enc.indexOf('centro de costo'), categoria:enc.indexOf('categoria'),
+          subcategoria:enc.indexOf('subcategoria'), proveedor:enc.indexOf('contraparte'), detalle:enc.indexOf('detalle'),
+          ingreso:enc.indexOf('ingreso'), egreso:enc.indexOf('egreso'), tarjeta:enc.indexOf('tarjeta'),
+          tarjetaMarca:enc.indexOf('marca tarjeta'), cuotas:enc.indexOf('cuotas') };
+        return;
+      }
+    }
+  });
+  if(!hoja) return { error: 'Este Excel no tiene la columna ID: exportalo de nuevo desde Movimientos ("Exportar a Excel") y editá ese archivo.' };
+  var faltan = ['centro','categoria','subcategoria','proveedor','detalle','ingreso','egreso'].filter(function(k){ return col[k]===-1; });
+  if(faltan.length) return { error: 'Al Excel le faltan columnas del export (Centro de Costo, Categoría, Subcategoría, Contraparte, Detalle, Ingreso, Egreso): no las borres ni les cambies el nombre.' };
+
+  var conTarjetas = funcionActiva('tarjetas') && col.tarjeta!==-1;
+  var hojaIds = hojas.find(function(h){ return h.nombre===HOJA_IDS_EXPORTADOS; });
+  var movPorId = {};
+  STATE.movimientos.forEach(function(m){ movPorId[m.id] = m; });
+  var centroPorClave = {};
+  STATE.centros.forEach(function(c){
+    [nombreCentro(c.id), c.codigo, c.nombre].forEach(function(t){ if(t && !centroPorClave[claveNombre(t)]) centroPorClave[claveNombre(t)] = c.id; });
+  });
+  var crearCategorias = {}, crearSubcategorias = {};
+  var res = { cambios:[], nuevos:[], borrados:[], errores:[], sinCambios:0, sinIdsExportados: !hojaIds,
+    crear:{ categorias:[], subcategorias:[] } };
+  var idsEnArchivo = {};
+  function celda(f, k){ return col[k]===-1 ? '' : f[col[k]]; }
+  function texto(v){ return v==null ? '' : String(v).trim(); }
+  function numero(v){ return typeof v==='number' ? Math.abs(v) : Math.abs(parseNumeroFlexible(texto(v))); }
+
+  hoja.filas.slice(iEnc+1).forEach(function(f, k){
+    f = f || [];
+    var nroFila = iEnc + k + 2;
+    var id = texto(celda(f,'id'));
+    var fechaTexto = texto(celda(f,'fecha'));
+    if(!id && !fechaTexto) return; // vacía o la fila de Totales
+    var errores = [];
+    var original = null;
+    if(id){
+      if(idsEnArchivo[id]){ res.errores.push({fila:nroFila, texto:'El ID está repetido (ya apareció en la fila '+idsEnArchivo[id]+'): se ignora esta fila.'}); return; }
+      idsEnArchivo[id] = nroFila;
+      original = movPorId[id];
+      if(!original){ res.errores.push({fila:nroFila, texto:'El ID no corresponde a ningún movimiento en pesos de la familia (¿se cambió o es de otro archivo?).'}); return; }
+    }
+    function obligatorio(campo, valor, mensaje){
+      // En un movimiento existente, un campo que ya estaba vacío puede seguir vacío.
+      if(valor) return;
+      if(original && !valorCampoExcelMov(original, campo)) return;
+      errores.push(mensaje);
+    }
+
+    var fecha = parseFechaFlexible(fechaTexto);
+    var fm = fecha.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if(!fm || +fm[2]<1 || +fm[2]>12 || +fm[3]<1 || +fm[3]>new Date(+fm[1], +fm[2], 0).getDate()){
+      errores.push('La fecha "'+fechaTexto+'" no es válida (usá dd/mm/aaaa).'); fecha = '';
+    }
+    var centroTexto = texto(celda(f,'centro'));
+    var centroId = '';
+    if(centroTexto){
+      centroId = centroPorClave[claveNombre(centroTexto)] || '';
+      if(!centroId) errores.push('El centro de costo "'+centroTexto+'" no existe (los centros se crean en ABM).');
+    } else if(!(fecha && fecha > fechaHoyISO())){
+      obligatorio('centroId', '', 'Falta el centro de costo.');
+    }
+
+    var categoriaTexto = texto(celda(f,'categoria')).replace(/\s+/g,' ');
+    var categoriaId = '', categoriaNombre = null;
+    obligatorio('categoria', categoriaTexto, 'Falta la categoría.');
+    if(categoriaTexto){
+      var cat = STATE.categorias.find(function(c){ return claveNombre(c.nombre)===claveNombre(categoriaTexto); });
+      if(cat) categoriaId = cat.id;
+      else {
+        categoriaNombre = categoriaTexto;
+        if(!crearCategorias[claveNombre(categoriaTexto)]){ crearCategorias[claveNombre(categoriaTexto)] = true; res.crear.categorias.push(categoriaTexto); }
+      }
+    }
+    var subTexto = texto(celda(f,'subcategoria')).replace(/\s+/g,' ');
+    var subcategoriaId = '', subcategoriaNombre = null;
+    if(subTexto){
+      if(!categoriaTexto) errores.push('Tiene subcategoría pero no categoría.');
+      else {
+        var sub = categoriaId && STATE.subcategorias.find(function(s){ return s.categoriaId===categoriaId && claveNombre(s.nombre)===claveNombre(subTexto); });
+        if(sub) subcategoriaId = sub.id;
+        else {
+          subcategoriaNombre = subTexto;
+          var claveSub = claveNombre(categoriaTexto)+'|'+claveNombre(subTexto);
+          if(!crearSubcategorias[claveSub]){
+            var enOtra = STATE.subcategorias.find(function(s){ return claveNombre(s.nombre)===claveNombre(subTexto); });
+            crearSubcategorias[claveSub] = true;
+            res.crear.subcategorias.push({ categoria: cat ? cat.nombre : categoriaTexto, nombre: subTexto, existeEn: enOtra ? nombreCategoria(enOtra.categoriaId) : '' });
+          }
+        }
+      }
+    }
+
+    var proveedor = texto(celda(f,'proveedor'));
+    obligatorio('proveedor', proveedor, 'Falta la contraparte.');
+    var ingreso = redondearCentavos(numero(celda(f,'ingreso'))), egreso = redondearCentavos(numero(celda(f,'egreso')));
+    if(ingreso && egreso) errores.push('Tiene ingreso y egreso a la vez: dejá uno solo.');
+    else if(!ingreso && !egreso) errores.push('Falta el monto (ingreso o egreso).');
+
+    var tarjeta = original ? !!original.tarjeta : false, tarjetaMarca = original ? (original.tarjetaMarca||'') : '', cuotas = original ? (original.cuotas||'') : '';
+    if(conTarjetas){
+      var tarjetaTexto = claveNombre(celda(f,'tarjeta'));
+      if(tarjetaTexto==='si' || tarjetaTexto==='s') tarjeta = true;
+      else if(tarjetaTexto==='no' || tarjetaTexto==='n' || tarjetaTexto==='') tarjeta = false;
+      else errores.push('En Tarjeta va "Sí" o "No".');
+      tarjetaMarca = tarjeta ? texto(celda(f,'tarjetaMarca')) : '';
+      cuotas = tarjeta ? texto(celda(f,'cuotas')) : '';
+    }
+    if(errores.length){ res.errores.push({fila:nroFila, texto:errores.join(' ')}); return; }
+
+    var despues = { fecha:fecha, centroId:centroId, categoriaId:categoriaId, categoriaNombre: categoriaNombre!==null ? categoriaNombre : (categoriaId ? null : ''),
+      subcategoriaId:subcategoriaId, subcategoriaNombre: subcategoriaNombre!==null ? subcategoriaNombre : (subcategoriaId ? null : ''),
+      proveedor:proveedor, detalle:texto(celda(f,'detalle')), ingreso:ingreso, egreso:egreso,
+      tarjeta:tarjeta, tarjetaMarca:tarjetaMarca, cuotas:cuotas };
+    if(!original){ res.nuevos.push({ key:'n'+nroFila, fila:nroFila, mov:despues, incluir:true }); return; }
+    var campos = CAMPOS_EXCEL_MOV.filter(function(c){
+      return !mismoValorExcelMov(c.campo, valorCampoExcelMov(original, c.campo), valorCampoExcelMov(despues, c.campo));
+    }).map(function(c){ return c.campo; });
+    if(!campos.length){ res.sinCambios++; return; }
+    res.cambios.push({ key:'c'+nroFila, fila:nroFila, movId:id, despues:despues, campos:campos, incluir:true });
+  });
+
+  if(hojaIds){
+    hojaIds.filas.forEach(function(f){
+      var id = texto((f||[])[0]);
+      if(movPorId[id] && !idsEnArchivo[id]) res.borrados.push({ key:'b'+id, movId:id, incluir:true });
+    });
+  }
+  return res;
 }
 
 function extraerProveedorSantander(tipo, detalle){
@@ -2917,6 +3189,139 @@ function alertaVencimientosProximosHtml(){
     '<button class="secondary" data-action="ir-a-vencimientos" style="font-size:12px;padding:6px 12px">Ver vencimientos</button>'+
   '</div>' : '';
 }
+// Vista previa de "Subir Excel editado" (X6): solo lo que cambia, con un tilde por fila.
+function renderExcelEditado(){
+  var x = STATE.excelEditado;
+  if(!x) return STATE.excelEditadoMsg ? '<div class="msg ok">'+esc(STATE.excelEditadoMsg)+'</div>' : '';
+  var tilde = function(item){ return '<input type="checkbox" data-excel-key="'+esc(item.key)+'" '+(item.incluir?'checked':'')+'>'; };
+  var html = '<div class="card" id="excel-editado"><h3>Cambios del Excel <span style="font-weight:normal;font-size:13px">('+esc(x.archivo||'')+')</span></h3>';
+  html += '<div class="card-nota">'+[
+    x.cambios.length+' movimiento(s) con cambios', x.nuevos.length+' nuevo(s)', x.borrados.length+' a borrar',
+    x.sinCambios+' sin cambios'].concat(x.errores.length ? [x.errores.length+' fila(s) con errores, que no se aplican'] : []).join(' · ')+
+    '. Destildá lo que no quieras aplicar.</div>';
+  if(x.sinIdsExportados) html += '<div class="msg err">Al archivo le falta la hoja oculta con los movimientos exportados: no se puede saber qué filas se borraron, así que no se borra nada.</div>';
+  if(x.errores.length){
+    html += '<div class="msg err"><b>Filas con errores (corregilas en el Excel y volvé a subirlo):</b><ul style="margin:4px 0 0 18px;padding:0">'+
+      x.errores.map(function(e){ return '<li>Fila '+e.fila+': '+esc(e.texto)+'</li>'; }).join('')+'</ul></div>';
+  }
+  if(x.crear.categorias.length || x.crear.subcategorias.length){
+    html += '<div class="msg ok"><b>Se van a crear</b> (si se aplica alguna fila que las usa): '+
+      x.crear.categorias.map(function(n){ return 'categoría <b>'+esc(n)+'</b>'; }).concat(
+      x.crear.subcategorias.map(function(sc){ return 'subcategoría <b>'+esc(sc.categoria)+' › '+esc(sc.nombre)+'</b>'+(sc.existeEn ? ' (ya existe en '+esc(sc.existeEn)+')' : ''); })).join(', ')+'.</div>';
+  }
+  if(x.cambios.length){
+    html += '<h4>Cambios</h4><table class="table tabla-movil"><thead><tr><th></th><th>Fila</th><th>Movimiento</th><th>Cambia</th></tr></thead><tbody>'+
+      x.cambios.map(function(c){
+        var m = STATE.movimientos.find(function(o){ return o.id===c.movId; }) || {};
+        return '<tr><td>'+tilde(c)+'</td><td data-label="Fila">'+c.fila+'</td>'+
+          '<td data-label="Movimiento">'+esc(fechaISOaDDMMAAAA(m.fecha)+' · '+(m.proveedor||'')+' · '+fmtMonto((Number(m.ingreso)||0)-(Number(m.egreso)||0)))+'</td>'+
+          '<td data-label="Cambia">'+c.campos.map(function(campo){
+            var etiqueta = CAMPOS_EXCEL_MOV.find(function(d){ return d.campo===campo; }).etiqueta;
+            return esc(etiqueta)+': <s>'+esc(textoCampoExcelMov(m, campo)||'(vacío)')+'</s> → <b>'+esc(textoCampoExcelMov(c.despues, campo)||'(vacío)')+'</b>';
+          }).join('<br>')+'</td></tr>';
+      }).join('')+'</tbody></table>';
+  }
+  if(x.nuevos.length){
+    html += '<h4>Nuevos</h4><table class="table tabla-movil"><thead><tr><th></th><th>Fila</th><th>Fecha</th><th>CC</th><th>Categoría</th><th>Contraparte</th><th class="num">Monto</th></tr></thead><tbody>'+
+      x.nuevos.map(function(n){
+        return '<tr><td>'+tilde(n)+'</td><td data-label="Fila">'+n.fila+'</td><td data-label="Fecha">'+esc(textoCampoExcelMov(n.mov,'fecha'))+'</td>'+
+          '<td data-label="CC">'+esc(textoCampoExcelMov(n.mov,'centroId'))+'</td>'+
+          '<td data-label="Categoría">'+esc(textoCampoExcelMov(n.mov,'categoria'))+(n.mov.subcategoriaNombre||n.mov.subcategoriaId ? ' › '+esc(textoCampoExcelMov(n.mov,'subcategoria')) : '')+'</td>'+
+          '<td data-label="Contraparte">'+esc(n.mov.proveedor)+'</td><td class="num" data-label="Monto">'+fmtMonto(n.mov.ingreso - n.mov.egreso)+'</td></tr>';
+      }).join('')+'</tbody></table>';
+  }
+  if(x.borrados.length){
+    html += '<h4 style="color:var(--danger)">Se van a borrar <span style="font-weight:normal;font-size:12px">(estaban en el Excel exportado y ya no están)</span></h4>'+
+      '<table class="table tabla-movil"><thead><tr><th></th><th>Fecha</th><th>CC</th><th>Contraparte</th><th>Detalle</th><th class="num">Monto</th></tr></thead><tbody>'+
+      x.borrados.map(function(b){
+        var m = STATE.movimientos.find(function(o){ return o.id===b.movId; }) || {};
+        return '<tr><td>'+tilde(b)+'</td><td data-label="Fecha">'+esc(fechaISOaDDMMAAAA(m.fecha))+'</td><td data-label="CC">'+esc(nombreCentro(m.centroId))+'</td>'+
+          '<td data-label="Contraparte">'+esc(m.proveedor||'')+'</td><td data-label="Detalle">'+esc(m.detalle||'')+'</td>'+
+          '<td class="num" data-label="Monto">'+fmtMonto((Number(m.ingreso)||0)-(Number(m.egreso)||0))+'</td></tr>';
+      }).join('')+'</tbody></table>';
+  }
+  var hayAlgo = x.cambios.length || x.nuevos.length || x.borrados.length;
+  html += '<div class="fields-row" style="margin-top:10px">'+
+    (hayAlgo ? '<button data-action="excel-editado-aplicar">Aplicar</button>' : '<span class="card-nota" style="margin:0">No hay nada para aplicar.</span>')+
+    '<button class="secondary" data-action="excel-editado-cancelar">Cancelar</button></div></div>';
+  return html;
+}
+
+function cargarExcelEditado(archivo){
+  STATE.excelEditado = null; STATE.dbError = null;
+  if(!archivo){ render(); return Promise.resolve(); }
+  return archivo.arrayBuffer().then(leerHojasXlsx).then(function(hojas){
+    var res = analizarExcelMovimientos(hojas);
+    if(res.error){ STATE.dbError = res.error; return; }
+    res.archivo = archivo.name;
+    STATE.excelEditado = res;
+  }).catch(function(e){
+    STATE.dbError = 'No se pudo leer el archivo ('+(e && e.message || e)+'). ¿Es el .xlsx exportado desde Movimientos?';
+  }).then(function(){ render(); });
+}
+
+// Aplica lo tildado: crea las categorías y subcategorías que hagan falta, actualiza los movimientos
+// cambiados (en un solo upsert), inserta los nuevos y borra los que se sacaron. Si la base falla a mitad
+// de camino, recarga todo para que la pantalla muestre lo que quedó guardado.
+async function aplicarExcelEditado(){
+  var x = STATE.excelEditado;
+  var cambios = x.cambios.filter(function(c){ return c.incluir; });
+  var nuevos = x.nuevos.filter(function(n){ return n.incluir; });
+  var borrados = x.borrados.filter(function(b){ return b.incluir; });
+  if(!cambios.length && !nuevos.length && !borrados.length){ STATE.dbError = 'No hay nada tildado para aplicar.'; return; }
+  STATE.dbError = null;
+
+  var nuevasCategorias = [], nuevasSubcategorias = [];
+  function categoriaPara(d){
+    if(d.categoriaId || !d.categoriaNombre) return d.categoriaId || '';
+    var c = STATE.categorias.concat(nuevasCategorias).find(function(o){ return claveNombre(o.nombre)===claveNombre(d.categoriaNombre); });
+    if(!c){ c = { id:uid(), nombre:d.categoriaNombre, tipo:'' }; nuevasCategorias.push(c); }
+    return c.id;
+  }
+  function subcategoriaPara(d, categoriaId){
+    if(d.subcategoriaId || !d.subcategoriaNombre) return d.subcategoriaId || '';
+    var s = STATE.subcategorias.concat(nuevasSubcategorias).find(function(o){ return o.categoriaId===categoriaId && claveNombre(o.nombre)===claveNombre(d.subcategoriaNombre); });
+    if(!s){ s = { id:uid(), categoriaId:categoriaId, nombre:d.subcategoriaNombre }; nuevasSubcategorias.push(s); }
+    return s.id;
+  }
+  function armar(base, d){
+    var categoriaId = categoriaPara(d);
+    return Object.assign({}, base, {
+      fecha:d.fecha, centroId:d.centroId, categoriaId:categoriaId, subcategoriaId:subcategoriaPara(d, categoriaId),
+      proveedor:d.proveedor, detalle:d.detalle, ingreso:d.ingreso, egreso:d.egreso,
+      tarjeta:d.tarjeta, tarjetaMarca:d.tarjetaMarca, cuotas:d.cuotas,
+      fechaConsumo: d.tarjeta ? (base.fechaConsumo||'') : ''
+    });
+  }
+  var editados = cambios.map(function(c){ return armar(STATE.movimientos.find(function(m){ return m.id===c.movId; }), c.despues); });
+  var agregados = nuevos.map(function(n){ return armar({ id:uid(), fechaConsumo:'' }, n.mov); });
+
+  try{
+    if(nuevasCategorias.length) await dbInsert('categorias', nuevasCategorias.map(toDbCategoria));
+    if(nuevasSubcategorias.length) await dbInsert('subcategorias', nuevasSubcategorias.map(toDbSubcategoria));
+    if(editados.length) await dbUpsert('movimientos', editados.map(toDbMovimiento));
+    if(agregados.length) await dbInsert('movimientos', agregados.map(toDbMovimiento));
+    for(var i=0; i<borrados.length; i++) await dbDelete('movimientos', borrados[i].movId);
+  }catch(e){
+    STATE.dbError = 'No se pudo aplicar el Excel completo: '+(e.message||e)+'. Se recargaron los datos para mostrar lo que quedó guardado.';
+    STATE.excelEditado = null;
+    try{ await cargarTodo(); }catch(e2){}
+    STATE.saldosDirty = true;
+    return;
+  }
+  STATE.categorias = STATE.categorias.concat(nuevasCategorias);
+  STATE.subcategorias = STATE.subcategorias.concat(nuevasSubcategorias);
+  var idsBorrados = borrados.map(function(b){ return b.movId; });
+  STATE.movimientos = STATE.movimientos.filter(function(m){ return idsBorrados.indexOf(m.id)===-1; }).map(function(m){
+    return editados.find(function(e){ return e.id===m.id; }) || m;
+  }).concat(agregados);
+  if(STATE.movSeleccionados) STATE.movSeleccionados = STATE.movSeleccionados.filter(function(mid){ return idsBorrados.indexOf(mid)===-1; });
+  STATE.saldosDirty = true;
+  STATE.excelEditado = null;
+  STATE.excelEditadoMsg = 'Excel aplicado: '+editados.length+' movimiento(s) editado(s), '+agregados.length+' nuevo(s) y '+borrados.length+' borrado(s)'+
+    (nuevasCategorias.length || nuevasSubcategorias.length ? '; se crearon '+nuevasCategorias.length+' categoría(s) y '+nuevasSubcategorias.length+' subcategoría(s)' : '')+'.';
+}
+
 function renderMovimientos(){
   var f = STATE.filtros || {centro:[], categoria:[], mes:[], texto:'', subcategoria:[], soloIncompletos:false};
 
@@ -3219,7 +3624,11 @@ function renderMovimientos(){
   '<div class="card">'+
     '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">'+
       '<h3 style="margin-bottom:0">Movimientos ('+lista.length+')</h3>'+
-      (lista.length ? '<button class="secondary" data-action="exportar-movimientos-excel" style="font-size:12px;padding:6px 12px"><i class="bi bi-file-earmark-excel"></i> Exportar a Excel</button>' : '')+
+      '<div style="display:flex;gap:8px;flex-wrap:wrap">'+
+        (lista.length ? '<button class="secondary" data-action="exportar-movimientos-excel" style="font-size:12px;padding:6px 12px"><i class="bi bi-file-earmark-excel"></i> Exportar a Excel</button>' : '')+
+        '<button class="secondary" data-action="subir-excel-editado" style="font-size:12px;padding:6px 12px"><i class="bi bi-upload"></i> Subir Excel editado</button>'+
+        '<input type="file" id="mov-excel-editado" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none">'+
+      '</div>'+
     '</div>'+
     barraSeleccionHtml+
     (lista.length ? ''+
@@ -3230,7 +3639,7 @@ function renderMovimientos(){
     paginacionHtml+
   '</div>';
 
-  return alertaVencimientosHtml + controlTecHtml + filtersHtml + tableHtml;
+  return alertaVencimientosHtml + controlTecHtml + renderExcelEditado() + filtersHtml + tableHtml;
 }
 
 // ===================== IMPORTAR =====================
@@ -5525,6 +5934,18 @@ function bindEvents(){
   if(impTarjetaMarca){ impTarjetaMarca.addEventListener('input', function(){ STATE.importTarjetaMarca = impTarjetaMarca.value; }); }
   var impRaw = document.getElementById('imp-raw');
   if(impRaw){ impRaw.addEventListener('input', function(){ STATE.importRaw = impRaw.value; }); }
+  var movExcelEditado = document.getElementById('mov-excel-editado');
+  if(movExcelEditado){ movExcelEditado.addEventListener('change', function(){ cargarExcelEditado(movExcelEditado.files && movExcelEditado.files[0]); }); }
+  var excelEditadoCard = document.getElementById('excel-editado');
+  if(excelEditadoCard){
+    excelEditadoCard.addEventListener('change', function(ev){
+      var clave = ev.target.getAttribute && ev.target.getAttribute('data-excel-key');
+      if(!clave || !STATE.excelEditado) return;
+      var x = STATE.excelEditado;
+      var item = x.cambios.concat(x.nuevos, x.borrados).find(function(i){ return i.key===clave; });
+      if(item) item.incluir = ev.target.checked;
+    });
+  }
   var impArchivo = document.getElementById('imp-archivo');
   if(impArchivo){ impArchivo.addEventListener('change', function(){ cargarArchivoImportacion(impArchivo.files && impArchivo.files[0]); }); }
 
@@ -5874,6 +6295,7 @@ async function handleAction(action, id){
   if(!STATE.esSuperadmin && ACCIONES_SUPERADMIN.indexOf(action)!==-1) return;
   STATE.movDraft = null;
   STATE.usdtDraft = null;
+  if(action!=='excel-editado-aplicar') STATE.excelEditadoMsg = null;
   STATE.vencDraft = null;
 
   if(action==='mov-pagina-anterior'){ STATE.movPaginaActual = Math.max(1, STATE.movPaginaActual-1); render(); return; }
@@ -6107,59 +6529,22 @@ async function handleAction(action, id){
     render(); return;
   }
 
+  // ---- SUBIR EXCEL DE MOVIMIENTOS EDITADO (X1–X6) ----
+  if(action==='subir-excel-editado'){
+    var inputExcelEditado = document.getElementById('mov-excel-editado');
+    if(inputExcelEditado){ inputExcelEditado.value = ''; inputExcelEditado.click(); }
+    return;
+  }
+  if(action==='excel-editado-cancelar'){ STATE.excelEditado = null; render(); return; }
+  if(action==='excel-editado-aplicar'){ await aplicarExcelEditado(); render(); return; }
+
   // ---- EXPORTAR MOVIMIENTOS A EXCEL ----
   if(action==='exportar-movimientos-excel'){
     try{
       var f = STATE.filtros || {centro:[], categoria:[], mes:[], dia:'', texto:'', subcategoria:[], soloIncompletos:false, soloTarjeta:false};
       var listaExport = movimientosFiltrados(f);
 
-      var workbook = new ExcelJS.Workbook();
-      var sheet = workbook.addWorksheet('Movimientos');
-      sheet.views = [{ state:'frozen', ySplit:1 }];
-      sheet.columns = [
-        { header:'Fecha', key:'fecha', width:12 },
-        { header:'Centro de Costo', key:'centro', width:22 },
-        { header:'Categoría', key:'categoria', width:20 },
-        { header:'Subcategoría', key:'subcategoria', width:20 },
-        { header:'Contraparte', key:'proveedor', width:24 },
-        { header:'Detalle', key:'detalle', width:30 },
-        { header:'Ingreso', key:'ingreso', width:14 },
-        { header:'Egreso', key:'egreso', width:14 },
-        { header:'Tarjeta', key:'tarjeta', width:10 },
-        { header:'Marca tarjeta', key:'marca', width:14 },
-        { header:'Cuotas', key:'cuotas', width:10 }
-      ];
-      sheet.getRow(1).font = { bold:true };
-
-      var COLOR_TARJETA = 'FFFCE8B2'; // amarillo suave: marca los movimientos con tarjeta, agrupados por fecha+centro+marca en la tabla de la app
-      listaExport.forEach(function(m){
-        var fila = sheet.addRow({
-          fecha: fechaISOaDDMMAAAA(m.fecha) || m.fecha || '',
-          centro: nombreCentro(m.centroId),
-          categoria: nombreCategoria(m.categoriaId),
-          subcategoria: m.subcategoriaId ? nombreSubcategoria(m.subcategoriaId) : '',
-          proveedor: m.proveedor || '',
-          detalle: m.detalle || '',
-          ingreso: Number(m.ingreso) || null,
-          egreso: Number(m.egreso) || null,
-          tarjeta: m.tarjeta ? 'Sí' : 'No',
-          marca: m.tarjetaMarca || '',
-          cuotas: m.cuotas || ''
-        });
-        fila.getCell('ingreso').numFmt = '#,##0.00';
-        fila.getCell('egreso').numFmt = '#,##0.00';
-        if(m.tarjeta){
-          fila.eachCell(function(celda){ celda.fill = { type:'pattern', pattern:'solid', fgColor:{argb:COLOR_TARJETA} }; });
-        }
-      });
-
-      var totalIngresoExport = listaExport.reduce(function(s,m){ return cuentaEnTotalesMovimientos(m, f.categoria) ? s + (Number(m.ingreso)||0) : s; },0);
-      var totalEgresoExport = listaExport.reduce(function(s,m){ return cuentaEnTotalesMovimientos(m, f.categoria) ? s + (Number(m.egreso)||0) : s; },0);
-      var hayControlExcluido = listaExport.some(function(m){ return esTipoCategoria(m.categoriaId,'control') && !cuentaEnTotalesMovimientos(m, f.categoria); });
-      var filaTotales = sheet.addRow({ detalle:'Totales (sin TEC'+(hayControlExcluido?' ni Solo control':'')+')', ingreso:totalIngresoExport, egreso:totalEgresoExport });
-      filaTotales.font = { bold:true };
-      filaTotales.getCell('ingreso').numFmt = '#,##0.00';
-      filaTotales.getCell('egreso').numFmt = '#,##0.00';
+      var workbook = armarExcelMovimientos(listaExport, f);
 
       var buffer = await workbook.xlsx.writeBuffer();
       var blob = new Blob([buffer], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
