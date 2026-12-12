@@ -97,6 +97,23 @@ describe('Subir Excel editado: análisis', () => {
     });
   });
 
+  it('un movimiento sin categoría ni centro se exporta vacío y no cuenta como cambio (tampoco el "—" de exports viejos)', async () => {
+    win.STATE.movimientos.push({ id: 'm5', fecha: '2026-10-29', centroId: '', categoriaId: '', subcategoriaId: '', proveedor: 'Sin categorizar', detalle: '', ingreso: 0, egreso: 100, tarjeta: false, tarjetaMarca: '', cuotas: '' });
+    let exportado;
+    const hojas = await exportarEditarYLeer(win, ({ columna, filaDe }) => {
+      const fila = filaDe('m5');
+      exportado = [fila.getCell(columna['Centro de Costo']).value, fila.getCell(columna['Categoría']).value];
+      fila.getCell(columna['Centro de Costo']).value = '—';
+      fila.getCell(columna['Categoría']).value = '—';
+    });
+    expect(exportado.map(v => v || '')).toEqual(['', '']);
+    const res = win.analizarExcelMovimientos(hojas);
+    expect(res.errores).toEqual([]);
+    expect(res.cambios).toEqual([]);
+    expect(res.crear.categorias).toEqual([]);
+    expect(res.sinCambios).toBe(5);
+  });
+
   it('marca las filas con errores y no las aplica', async () => {
     const hojas = await exportarEditarYLeer(win, ({ hoja, columna, filaDe }) => {
       filaDe('m1').getCell(columna['Fecha']).value = '31/02/2026';

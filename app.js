@@ -1822,8 +1822,8 @@ function armarExcelMovimientos(listaExport, f){
   listaExport.forEach(function(m){
     var fila = sheet.addRow({
       fecha: fechaISOaDDMMAAAA(m.fecha) || m.fecha || '',
-      centro: nombreCentro(m.centroId),
-      categoria: nombreCategoria(m.categoriaId),
+      centro: m.centroId ? nombreCentro(m.centroId) : '',
+      categoria: m.categoriaId ? nombreCategoria(m.categoriaId) : '',
       subcategoria: m.subcategoriaId ? nombreSubcategoria(m.subcategoriaId) : '',
       proveedor: m.proveedor || '',
       detalle: m.detalle || '',
@@ -1919,6 +1919,8 @@ function analizarExcelMovimientos(hojas){
   var idsEnArchivo = {};
   function celda(f, k){ return col[k]===-1 ? '' : f[col[k]]; }
   function texto(v){ return v==null ? '' : String(v).trim(); }
+  // Los primeros exports escribían "—" en Centro y Categoría vacíos (lo que muestra la tabla): es vacío.
+  function nombreEnCelda(v){ var t = texto(v).replace(/\s+/g,' '); return /^[—–-]$/.test(t) ? '' : t; }
   function numero(v){ return typeof v==='number' ? Math.abs(v) : Math.abs(parseNumeroFlexible(texto(v))); }
 
   hoja.filas.slice(iEnc+1).forEach(function(f, k){
@@ -1947,7 +1949,7 @@ function analizarExcelMovimientos(hojas){
     if(!fm || +fm[2]<1 || +fm[2]>12 || +fm[3]<1 || +fm[3]>new Date(+fm[1], +fm[2], 0).getDate()){
       errores.push('La fecha "'+fechaTexto+'" no es válida (usá dd/mm/aaaa).'); fecha = '';
     }
-    var centroTexto = texto(celda(f,'centro'));
+    var centroTexto = nombreEnCelda(celda(f,'centro'));
     var centroId = '';
     if(centroTexto){
       centroId = centroPorClave[claveNombre(centroTexto)] || '';
@@ -1956,7 +1958,7 @@ function analizarExcelMovimientos(hojas){
       obligatorio('centroId', '', 'Falta el centro de costo.');
     }
 
-    var categoriaTexto = texto(celda(f,'categoria')).replace(/\s+/g,' ');
+    var categoriaTexto = nombreEnCelda(celda(f,'categoria'));
     var categoriaId = '', categoriaNombre = null;
     obligatorio('categoria', categoriaTexto, 'Falta la categoría.');
     if(categoriaTexto){
@@ -1967,7 +1969,7 @@ function analizarExcelMovimientos(hojas){
         if(!crearCategorias[claveNombre(categoriaTexto)]){ crearCategorias[claveNombre(categoriaTexto)] = true; res.crear.categorias.push(categoriaTexto); }
       }
     }
-    var subTexto = texto(celda(f,'subcategoria')).replace(/\s+/g,' ');
+    var subTexto = nombreEnCelda(celda(f,'subcategoria'));
     var subcategoriaId = '', subcategoriaNombre = null;
     if(subTexto){
       if(!categoriaTexto) errores.push('Tiene subcategoría pero no categoría.');
