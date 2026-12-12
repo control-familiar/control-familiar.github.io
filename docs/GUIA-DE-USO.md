@@ -27,6 +27,7 @@ App web para llevar ingresos y egresos, vencimientos, saldos por cuenta, proyecc
 - **Menú de cuenta** (círculo con tus iniciales, arriba a la derecha): elegí el **color del tema** (verde, azul, naranja), **modo claro/oscuro** y **Cerrar sesión**. Las preferencias quedan guardadas en el navegador.
 - **Celular:** el menú lateral se abre con el botón de hamburguesa (☰). Para cargar efectivo, el botón flotante **+ Efectivo** abajo a la derecha.
 - **Botón “+ Movimiento”** (arriba del menú lateral): abre el alta de un movimiento desde cualquier pestaña.
+- **Colapsar menú** (al pie del menú lateral, en la computadora): deja solo los íconos para ganar lugar; el nombre de cada pestaña aparece al pasar el mouse. Se vuelve a abrir con el mismo botón y queda recordado en ese dispositivo.
 
 ## 2. Conceptos clave
 

@@ -34,6 +34,7 @@ var STATE = { centros: [], categorias: [], subcategorias: [], movimientos: [], v
   reglas: [], reglaFormMsg:null, reglasPaginaActual:1, reglasPorPagina:leerTamPagina('controlReglasPorPagina', [15,30,50,100], 15), movPorPagina:leerTamPagina('controlMovPorPagina', [25,50,100,200], 50),
   nuevoMovAbierto:false, movDraftCentroDestinoId:'', comboAbierto:null, comboBusqueda:'', comboHighlight:0,
   movSeleccionados:[], movResaltadoId:null, movIrA:null, movScrollA:null, bulkEditMovAbierto:false, bulkEditMovMsg:null, movPaginaActual:1, gruposAbiertos:{},
+  menuColapsado: (function(){ try{ return localStorage.getItem('controlMenuColapsado')==='1'; }catch(e){ return false; } })(),
   tema: (function(){ try{ return localStorage.getItem('controlTema')==='oscuro' ? 'oscuro' : 'claro'; }catch(e){ return 'claro'; } })(),
   temaColor: (function(){ try{ var c = localStorage.getItem('controlTemaColor'); return (c==='azul'||c==='naranja') ? c : 'verde'; }catch(e){ return 'verde'; } })(),
   menuUsuarioAbierto:false, usdtFormMsg:null, usdtDraft:null, usdtIngresoOpcionalesAbierto:false,
@@ -2425,7 +2426,7 @@ function renderInterno(){
   }
   if(!tabs.some(function(t){ return t.id===STATE.activeTab; })) STATE.activeTab = 'resumen';
 
-  var sidebarHtml = '<div class="sidebar'+(STATE.menuMovilAbierto?' abierto':'')+'">'+
+  var sidebarHtml = '<div class="sidebar'+(STATE.menuMovilAbierto?' abierto':'')+(STATE.menuColapsado?' colapsado':'')+'">'+
     '<div class="masthead"><span class="masthead-mark"><i class="bi bi-piggy-bank"></i></span><h1>Control</h1><div class="tagline">Control económico<br>datos compartidos</div></div>'+
     '<button data-action="abrir-nuevo-mov" title="Nuevo movimiento" style="width:100%;margin-bottom:16px;font-size:14px;padding:12px">+<span class="tab-label"> Movimiento</span></button>'+
     '<div class="tabs">';
@@ -2433,7 +2434,11 @@ function renderInterno(){
     if(t.separadorAntes) sidebarHtml += '<div class="tab-separador" role="separator"></div>';
     sidebarHtml += '<div class="tab '+(STATE.activeTab===t.id?'active':'')+'" data-tab="'+t.id+'" title="'+esc(t.label)+'"><span class="tab-icon"><i class="bi '+t.icono+'"></i></span><span class="tab-label">'+esc(t.label)+'</span></div>';
   });
+  // Colapsar el menú a solo íconos (en la computadora; en el celular el menú ya se oculta solo).
   sidebarHtml += '</div>'+
+    '<div class="tab-separador sidebar-colapsar-sep" role="separator"></div>'+
+    '<div class="tab sidebar-colapsar" data-action="toggle-menu-colapsado" title="'+(STATE.menuColapsado?'Expandir menú':'Colapsar menú')+'">'+
+      '<span class="tab-icon"><i class="bi '+(STATE.menuColapsado?'bi-chevron-double-right':'bi-chevron-double-left')+'"></i></span><span class="tab-label">Colapsar menú</span></div>'+
     '</div>';
 
   var tabActual = tabs.find(function(t){ return t.id===STATE.activeTab; });
@@ -3714,6 +3719,8 @@ function renderImportar(){
       return { id:r.id, fecha:r.fecha, centroId:r.centroId, proveedor:r.proveedor, monto:r.monto };
     }));
 
+    // Fecha de consumo y Cuotas solo las completan los resúmenes de tarjeta: en las cuentas no se muestran.
+    var previewEsTarjeta = STATE.importEntidad==='tarjeta';
     var rows = STATE.importPreview.map(function(r){
       var esDup = !!dupIds[r.id];
       var centroSel = '<select data-rowid="'+r.id+'" data-field="centroId"><option value="">—</option>'+
@@ -3724,22 +3731,21 @@ function renderImportar(){
         .map(function(s){ return '<option value="'+s.id+'" '+(r.subcategoriaId===s.id?'selected':'')+'>'+esc(s.nombre)+'</option>'; }).join('');
       var subSel = '<select data-rowid="'+r.id+'" data-field="subcategoriaId"><option value="">—</option>'+subOpts+'</select>';
       var dupTag = esDup ? ' <span title="Posible duplicado: mismo Centro, fecha y monto que otro movimiento. Revisá antes de importar." style="color:var(--danger)"><i class="bi bi-exclamation-triangle"></i></span>' : '';
-      var provInput = '<input type="text" id="imp-prov-'+r.id+'" data-rowid="'+r.id+'" data-field="proveedor" value="'+esc(r.proveedor)+'" style="width:100%;min-width:110px;box-sizing:border-box">';
-      var detInput = '<input type="text" id="imp-det-'+r.id+'" data-rowid="'+r.id+'" data-field="detalle" value="'+esc(r.detalle)+'" style="width:100%;min-width:110px;box-sizing:border-box">';
-      var cuotasInput = '<input type="text" id="imp-cuotas-'+r.id+'" data-rowid="'+r.id+'" data-field="cuotas" value="'+esc(r.cuotas||'')+'" style="width:100%;min-width:60px;box-sizing:border-box">';
-      var fechaConsumoInput = '<input type="date" id="imp-fc-'+r.id+'" data-rowid="'+r.id+'" data-field="fechaConsumo" value="'+esc(r.fechaConsumo||'')+'" style="width:100%;min-width:120px;box-sizing:border-box">';
+      var provInput = '<input type="text" id="imp-prov-'+r.id+'" data-rowid="'+r.id+'" data-field="proveedor" value="'+esc(r.proveedor)+'" title="'+esc(r.proveedor)+'">';
+      var detInput = '<input type="text" id="imp-det-'+r.id+'" data-rowid="'+r.id+'" data-field="detalle" value="'+esc(r.detalle)+'" title="'+esc(r.detalle)+'">';
+      var cuotasInput = '<input type="text" id="imp-cuotas-'+r.id+'" data-rowid="'+r.id+'" data-field="cuotas" value="'+esc(r.cuotas||'')+'">';
+      var fechaConsumoInput = '<input type="date" id="imp-fc-'+r.id+'" data-rowid="'+r.id+'" data-field="fechaConsumo" value="'+esc(r.fechaConsumo||'')+'">';
       return '<tr'+(esDup?' class="fila-duplicada"':'')+'>'+
         '<td><input type="checkbox" data-rowid="'+r.id+'" data-field="incluir" '+(r.incluir?'checked':'')+'></td>'+
         '<td class="mono">'+esc(fechaISOaDDMMAAAA(r.fecha)||r.fecha)+dupTag+'</td>'+
-        '<td>'+fechaConsumoInput+'</td>'+
+        (previewEsTarjeta ? '<td>'+fechaConsumoInput+'</td>' : '')+
         '<td>'+centroSel+'</td>'+
         '<td>'+catSel+'</td>'+
         '<td>'+subSel+'</td>'+
         '<td>'+provInput+'</td>'+
         '<td>'+detInput+'</td>'+
-        '<td>'+cuotasInput+'</td>'+
-        '<td class="num ingreso">'+(r.monto>0?fmtMonto(r.monto):'')+'</td>'+
-        '<td class="num egreso">'+(r.monto<0?fmtMonto(-r.monto):'')+'</td>'+
+        (previewEsTarjeta ? '<td>'+cuotasInput+'</td>' : '')+
+        '<td class="num '+(r.monto<0?'egreso':'ingreso')+'">'+fmtMonto(r.monto)+'</td>'+
         '<td style="text-align:center"><input type="checkbox" data-rowid="'+r.id+'" data-field="guardarRegla" '+(r.guardarRegla?'checked':'')+' title="Guardar esta relación contraparte → categoría como regla para futuras importaciones"></td>'+
       '</tr>';
     }).join('');
@@ -3759,7 +3765,9 @@ function renderImportar(){
     '<div class="card">'+
       '<h3>Previsualización ('+STATE.importPreview.length+' movimiento(s), '+incluidos+' seleccionado(s))</h3>'+
       (duplicados>0 ? '<div class="msg err"><i class="bi bi-exclamation-triangle"></i> '+duplicados+' fila(s) marcada(s) como posible duplicado (mismo Centro, fecha y monto que otro movimiento). Revisalas antes de confirmar.</div>' : '')+
-      '<table id="import-preview-table" class="table"><thead><tr><th></th><th>Fecha</th><th>Fecha de consumo</th><th>Centro</th><th>Categoría</th><th>Subcategoría</th><th>Contraparte</th><th>Detalle</th><th>Cuotas</th><th class="num">Ingreso</th><th class="num">Egreso</th><th title="Guardar la relación contraparte → categoría como regla para futuras importaciones">Regla</th></tr></thead>'+
+      '<table id="import-preview-table" class="table'+(previewEsTarjeta?' con-tarjeta':'')+'"><colgroup><col class="c-chk"><col class="c-fecha">'+(previewEsTarjeta?'<col class="c-fecha-consumo">':'')+
+        '<col class="c-centro"><col class="c-cat"><col class="c-sub"><col class="c-prov"><col class="c-det">'+(previewEsTarjeta?'<col class="c-cuotas">':'')+'<col class="c-monto"><col class="c-regla"></colgroup>'+
+      '<thead><tr><th></th><th>Fecha</th>'+(previewEsTarjeta?'<th>Fecha de consumo</th>':'')+'<th>Centro</th><th>Categoría</th><th>Subcategoría</th><th>Contraparte</th><th>Detalle</th>'+(previewEsTarjeta?'<th>Cuotas</th>':'')+'<th class="num">Monto</th><th title="Guardar la relación contraparte → categoría como regla para futuras importaciones">Regla</th></tr></thead>'+
       '<tbody>'+rows+'</tbody></table>'+
       '<div class="fields-row" style="margin-top:14px">'+
         '<button data-action="confirm-import">Importar '+incluidos+' movimiento(s)</button>'+
@@ -5619,7 +5627,7 @@ function bindEvents(){
     bulkColores.setRangeText('\t', bulkColores.selectionStart, bulkColores.selectionEnd, 'end');
   });
 
-  document.querySelectorAll('.tab').forEach(function(t){
+  document.querySelectorAll('.tab[data-tab]').forEach(function(t){
     t.addEventListener('click', function(){
       var tabId = t.getAttribute('data-tab');
       STATE.activeTab = tabId; STATE.editing = null; STATE.movDraft = null; STATE.vencDraft = null; STATE.usdtDraft = null; STATE.usdtFormMsg = null; STATE.usdtIngresoOpcionalesAbierto = false; STATE.dolaresDraft = null; STATE.dolaresFormMsg = null; STATE.nuevoMovAbierto = false; STATE.menuMovilAbierto = false; STATE.multiSelectAbierto = null; STATE.bulkEditMovAbierto = false; STATE.movSeleccionados = [];
@@ -6285,7 +6293,7 @@ var ACCIONES_LECTURA = ['mov-pagina-anterior', 'mov-pagina-siguiente', 'ir-a-ven
   'limpiar-filtros-mov', 'toggle-filtros-mov', 'toggle-filtros-resumen', 'restablecer-filtros-resumen', 'resumen-mes', 'resumen-elegir-mes', 'resumen-ver-movimientos', 'toggle-grupo-tarjeta-mov', 'toggle-multiselect', 'multiselect-limpiar',
   'refrescar-incompletos', 'recalcular-saldos', 'exportar-movimientos-excel', 'ver-comprobante',
   'actualizar-cotizacion-usdt', 'actualizar-dolar-blue', 'toggle-usdt-opcionales',
-  'toggle-menu-movil', 'cerrar-menu-movil', 'toggle-menu-usuario', 'set-tema-color', 'toggle-tema', 'cerrar-sesion',
+  'toggle-menu-movil', 'cerrar-menu-movil', 'toggle-menu-colapsado', 'toggle-menu-usuario', 'set-tema-color', 'toggle-tema', 'cerrar-sesion',
   // Administración (solo superadmin)
   'descargar-backup', 'restaurar-backup-preview', 'cancelar-restaurar', 'restaurar-familia', 'restaurar-familia-confirmado',
   'config-guardar', 'config-default', 'importador-alternar'];
@@ -6714,6 +6722,11 @@ async function handleAction(action, id){
   if(action==='cerrar-menu-movil'){ STATE.menuMovilAbierto = false; render(); return; }
 
   // ---- TEMA (claro/oscuro) ----
+  if(action==='toggle-menu-colapsado'){
+    STATE.menuColapsado = !STATE.menuColapsado;
+    try{ localStorage.setItem('controlMenuColapsado', STATE.menuColapsado ? '1' : '0'); }catch(e){}
+    render(); return;
+  }
   if(action==='toggle-tema'){
     STATE.tema = STATE.tema==='oscuro' ? 'claro' : 'oscuro';
     if(STATE.tema==='oscuro') document.documentElement.setAttribute('data-theme', 'oscuro');

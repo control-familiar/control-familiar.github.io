@@ -70,3 +70,30 @@ describe('Importar: Galicia (Excel)', () => {
     expect(win.STATE.importMsg.text).toContain('No se pudo leer el archivo (zip roto)');
   });
 });
+
+describe('Importar: columnas de la previsualización', () => {
+  const encabezados = win => [...win.document.querySelectorAll('#import-preview-table thead th')].map(th => th.textContent);
+  async function previsualizar(entidad) {
+    const win = loadApp();
+    seedBase(win);
+    win.STATE.activeTab = 'importar';
+    win.STATE.importEntidad = entidad;
+    win.STATE.importVencimiento = '2026-11-10';
+    win.STATE.importRaw = 'texto';
+    win.runParser = () => ({ rows: [{ fecha: '01/10/26', proveedor: 'Kiosco', tipo: '', monto: -100 }, { fecha: '02/10/26', proveedor: 'Sueldo', tipo: '', monto: 500 }], error: null });
+    await win.handleAction('preview-import');
+    return win;
+  }
+
+  it('en una cuenta no muestra Fecha de consumo ni Cuotas, y el monto va en una sola columna con signo', async () => {
+    const win = await previsualizar('galicia_excel');
+    expect(encabezados(win)).toEqual(['', 'Fecha', 'Centro', 'Categoría', 'Subcategoría', 'Contraparte', 'Detalle', 'Monto', 'Regla']);
+    const montos = [...win.document.querySelectorAll('#import-preview-table tbody td.num')];
+    expect(montos.map(td => [td.textContent, td.classList.contains('egreso')])).toEqual([['-100,00', true], ['500,00', false]]);
+  });
+
+  it('en tarjeta sí muestra Fecha de consumo y Cuotas', async () => {
+    const win = await previsualizar('tarjeta');
+    expect(encabezados(win)).toEqual(['', 'Fecha', 'Fecha de consumo', 'Centro', 'Categoría', 'Subcategoría', 'Contraparte', 'Detalle', 'Cuotas', 'Monto', 'Regla']);
+  });
+});

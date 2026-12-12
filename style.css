@@ -641,3 +641,44 @@ footer.small{ margin-top:28px; font-size:11px; color:var(--ink-soft); text-align
 /* Movimiento recién cargado desde Efectivo: se ilumina y se apaga solo. */
 @keyframes fila-recien{ from{ background:var(--accent-soft); } to{ background:transparent; } }
 tr.fila-recien > td{ animation:fila-recien 3.5s ease-out; }
+
+/* Previsualización de Importar: una línea por movimiento y sin scroll horizontal. Ancho fijo por columna
+   (table-layout:fixed) y campos que se achican a su celda; el texto completo de Contraparte y Detalle
+   queda en el title. Fecha de consumo y Cuotas solo en tarjeta (.con-tarjeta). En el celular vuelve al
+   ancho natural con scroll, porque no entra. */
+#import-preview-table{ table-layout:fixed; width:100%; }
+#import-preview-table td, #import-preview-table th{ padding-left:4px; padding-right:4px; }
+#import-preview-table select, #import-preview-table input[type=text], #import-preview-table input[type=date]{
+  min-width:0; width:100%; box-sizing:border-box; padding-left:6px; padding-right:4px; text-overflow:ellipsis;
+}
+#import-preview-table .num{ white-space:nowrap; }
+#import-preview-table col.c-chk{ width:28px; }
+#import-preview-table col.c-fecha{ width:98px; }
+#import-preview-table col.c-fecha-consumo{ width:126px; }
+#import-preview-table col.c-centro{ width:84px; }
+#import-preview-table col.c-cat{ width:15%; }
+#import-preview-table col.c-sub{ width:12%; }
+#import-preview-table col.c-prov{ width:20%; }
+#import-preview-table col.c-cuotas{ width:58px; }
+#import-preview-table col.c-monto{ width:112px; }
+#import-preview-table col.c-regla{ width:48px; }
+@media (max-width: 640px){
+  #import-preview-table{ table-layout:auto; width:auto; }
+  #import-preview-table select, #import-preview-table input[type=text], #import-preview-table input[type=date]{ min-width:110px; }
+}
+
+/* Menú lateral colapsado (solo en la computadora): queda el riel de íconos; el nombre de cada pestaña
+   sigue en el title. Se recuerda en el dispositivo (controlMenuColapsado). */
+@media (min-width: 641px){
+  .sidebar{ transition:width .18s ease-out, padding .18s ease-out; }
+  .sidebar.colapsado{ width:68px; padding-left:10px; padding-right:10px; }
+  .sidebar.colapsado .masthead{ justify-content:center; }
+  .sidebar.colapsado .masthead h1, .sidebar.colapsado .tab-label{ display:none; }
+  .sidebar.colapsado .tab{ justify-content:center; padding-left:0; padding-right:0; }
+  .sidebar.colapsado .tab-separador{ margin-left:4px; margin-right:4px; }
+  .sidebar.colapsado button[data-action="abrir-nuevo-mov"]{ padding-left:0; padding-right:0; }
+}
+.sidebar-colapsar{ margin-top:2px; }
+@media (max-width: 640px){
+  .sidebar-colapsar, .sidebar-colapsar-sep{ display:none; }
+}

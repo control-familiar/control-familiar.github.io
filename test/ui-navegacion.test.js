@@ -48,3 +48,22 @@ describe('Modo oscuro', () => {
     expect(win.localStorage.getItem('controlTema')).toBe('claro');
   });
 });
+
+describe('Menú lateral colapsable', () => {
+  it('se colapsa a íconos, lo recuerda en el dispositivo y no cambia de pestaña', () => {
+    const win = loadApp();
+    seedBase(win);
+    win.STATE.activeTab = 'movimientos';
+    win.render();
+    const boton = () => win.document.querySelector('[data-action="toggle-menu-colapsado"]');
+    expect(win.document.querySelector('.sidebar').classList.contains('colapsado')).toBe(false);
+    boton().click();
+    expect(win.document.querySelector('.sidebar').classList.contains('colapsado')).toBe(true);
+    expect(boton().getAttribute('title')).toBe('Expandir menú');
+    expect(win.localStorage.getItem('controlMenuColapsado')).toBe('1');
+    expect(win.STATE.activeTab).toBe('movimientos');
+    boton().click();
+    expect(win.document.querySelector('.sidebar').classList.contains('colapsado')).toBe(false);
+    expect(win.localStorage.getItem('controlMenuColapsado')).toBe('0');
+  });
+});
