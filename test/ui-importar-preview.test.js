@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { loadApp } from './helpers/loadApp.js';
 import { seedBase } from './helpers/fixtures.js';
+import { mockSb } from './helpers/mockSb.js';
 
 // Regresión: al sacar el centro por defecto (R4, fase 6) quedó una referencia a una variable borrada y
 // "Previsualizar" cortaba con un error apenas el parser encontraba movimientos.
@@ -120,5 +121,52 @@ describe('Importar: desmarcar los posibles duplicados', () => {
     expect(boton()).toBe(null);
     expect(win.document.getElementById('app').textContent).toContain('Todos desmarcados.');
     expect(win.document.getElementById('app').textContent).toContain('Importar 1 movimiento(s)');
+  });
+});
+
+describe('Importar: centro por defecto según la entidad (R4)', () => {
+  function app(centros) {
+    const win = loadApp();
+    seedBase(win);
+    win.localStorage.clear();
+    win.STATE.usuarioId = 'u-ana';
+    win.STATE.centros = win.STATE.centros.concat(centros);
+    return win;
+  }
+  const gal = (id, extra) => Object.assign({ id, codigo: id.toUpperCase(), nombre: 'Cuenta ' + id, entidad: 'galicia', moneda: 'ARS' }, extra);
+
+  it('si hay un solo centro de esa entidad, ese (también para Galicia (Excel) y la tarjeta del banco)', () => {
+    const win = app([gal('gal'), gal('galusd', { moneda: 'USD' }), { id: 'mp', codigo: 'MP', nombre: 'Mercado Pago Ana' }]);
+    expect(win.centroImportacionPorDefecto('galicia_excel')).toBe('gal');
+    expect(win.centroImportacionPorDefecto('galicia')).toBe('gal');
+    expect(win.centroImportacionPorDefecto('tarjeta', 'galicia')).toBe('gal');
+    expect(win.centroImportacionPorDefecto('mp')).toBe('mp');            // por el nombre, sin Entidad cargada
+    expect(win.centroImportacionPorDefecto('santander')).toBe('');       // ninguno de esa entidad ni recordado
+  });
+
+  it('si hay varios, el del usuario logueado; si no se puede decidir, el último usado con ese importador', () => {
+    const win = app([gal('gana', { titularId: 'u-ana' }), gal('gfra', { titularId: 'u-franco' })]);
+    expect(win.centroImportacionPorDefecto('galicia')).toBe('gana');
+    win.STATE.usuarioId = 'u-otro';
+    expect(win.centroImportacionPorDefecto('galicia')).toBe('');
+    win.recordarCentroImportacion('galicia', '', 'gfra');
+    expect(win.centroImportacionPorDefecto('galicia')).toBe('gfra');
+    expect(win.centroImportacionPorDefecto('galicia_excel')).toBe('');  // se recuerda por importador
+  });
+
+  it('la previsualización viene con ese centro y lo avisa; al importar todo a un centro, lo recuerda', async () => {
+    const win = app([]);
+    win.STATE.activeTab = 'importar';
+    win.STATE.importEntidad = 'santander';
+    win.STATE.importRaw = 'texto';
+    win.sb = mockSb().client;
+    win.runParser = () => ({ rows: [{ fecha: '01-10-26', proveedor: 'Kiosco', tipo: '', monto: -100 }], error: null });
+    await win.handleAction('preview-import');
+    expect(win.STATE.importPreview[0].centroId).toBe('');
+    win.STATE.importPreview[0].centroId = 'c-ea';
+    await win.handleAction('confirm-import');
+    await win.handleAction('preview-import');
+    expect(win.STATE.importPreview[0].centroId).toBe('c-ea');
+    expect(win.STATE.importMsg.text).toContain('Centro de Costo elegido por defecto: EA · Efectivo Ana');
   });
 });

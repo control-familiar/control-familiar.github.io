@@ -968,6 +968,34 @@ function centroEfectivoPorDefecto(){
   if(!propios.length) return recordado;
   return propios.some(function(c){ return c.id===recordado; }) ? recordado : propios[0].id;
 }
+// R4 (revisada): centro por defecto al importar. El de la entidad del importador (Entidad del centro, o su
+// nombre; sin los de solo dólares); si hay varios, el del usuario logueado (Titular); si así tampoco se puede
+// decidir, el último usado con ese importador en el dispositivo, si es uno de ellos. Si ningún centro es de
+// esa entidad, el último usado. Si no, vacío.
+function entidadDeImportador(entidadImp, banco){
+  if(entidadImp==='tarjeta') return banco || '';
+  return { mp:'mercadopago', galicia_excel:'galicia' }[entidadImp] || entidadImp || '';
+}
+function claveCentroImportacion(entidadImp, banco){
+  return 'controlCentroImport_'+(entidadImp==='tarjeta' ? 'tarjeta_'+(banco||'') : entidadImp);
+}
+function centroImportacionPorDefecto(entidadImp, banco){
+  var entidad = entidadDeImportador(entidadImp, banco);
+  var recordado = null;
+  try{ recordado = localStorage.getItem(claveCentroImportacion(entidadImp, banco)); }catch(e){}
+  if(!STATE.centros.some(function(c){ return c.id===recordado; })) recordado = '';
+  var candidatos = centrosOrdenados().filter(function(c){ return entidad && entidadCentro(c)===entidad && monedaCentro(c)!=='USD'; });
+  if(!candidatos.length) return recordado;
+  if(candidatos.length===1) return candidatos[0].id;
+  var propios = candidatos.filter(function(c){ return STATE.usuarioId && c.titularId===STATE.usuarioId; });
+  if(propios.length===1) return propios[0].id;
+  var entre = propios.length ? propios : candidatos;
+  return entre.some(function(c){ return c.id===recordado; }) ? recordado : '';
+}
+function recordarCentroImportacion(entidadImp, banco, centroId){
+  try{ localStorage.setItem(claveCentroImportacion(entidadImp, banco), centroId); }catch(e){}
+}
+
 function fechaHoyISO(){
   var d = new Date();
   var yyyy = d.getFullYear();
@@ -7313,13 +7341,14 @@ async function handleAction(action, id){
       STATE.importMsg = {type:'err', text: textoVacio}; STATE.importPreview = null; render(); return;
     }
     var tarjetaMarcaLote = (STATE.importEntidad==='tarjeta') ? (STATE.importTarjetaMarca||'').trim() : '';
+    var centroDefectoImp = centroImportacionPorDefecto(STATE.importEntidad, STATE.importBanco);
     STATE.importPreview = res.rows.map(function(r){
       var sugerido = aplicarReglaAFila(r.proveedor);
       return { id:uid(), fecha: fechaCortaAISO(r.fecha), fechaConsumo: r.fechaConsumo ? fechaCortaAISO(r.fechaConsumo) : '', tarjetaMarca: tarjetaMarcaLote, cuotas: r.cuota||'', proveedor: r.proveedor||'', detalle: r.tipo||'', monto: r.monto,
-        centroId: '', categoriaId: sugerido.categoriaId, subcategoriaId: sugerido.subcategoriaId, incluir:true, guardarRegla:false };
+        centroId: centroDefectoImp, categoriaId: sugerido.categoriaId, subcategoriaId: sugerido.subcategoriaId, incluir:true, guardarRegla:false };
     });
-    // El Centro de Costo queda vacío (R4): lo elige quien importa, por fila o para todas.
-    STATE.importMsg = null;
+    // Centro por defecto (R4): se puede cambiar por fila o para todas.
+    STATE.importMsg = centroDefectoImp ? {type:'ok', text:'Centro de Costo elegido por defecto: '+nombreCentro(centroDefectoImp)+'. Podés cambiarlo por fila o con "Aplicar a todas".'} : null;
     if(res.omitidas){
       var omitTexto = res.omitidasTexto || res.omitidas+' fila(s) en dólares no se importaron (esta entidad solo carga montos en pesos); cargalas manualmente si corresponde.';
       STATE.importMsg = STATE.importMsg ? {type: STATE.importMsg.type, text: STATE.importMsg.text+' '+omitTexto} : {type:'ok', text: omitTexto};
@@ -7413,6 +7442,8 @@ async function handleAction(action, id){
     if(!seleccionadas.length){ STATE.importMsg = {type:'err', text:'No hay movimientos seleccionados para importar.'}; render(); return; }
     var faltaCentro = seleccionadas.some(function(r){return !r.centroId;});
     if(faltaCentro){ STATE.importMsg = {type:'err', text:'Hay movimientos sin Centro de Costo asignado. Asignalo antes de importar.'}; render(); return; }
+    // Si todo va a un mismo centro, se recuerda para la próxima vez con este importador (R4).
+    if(seleccionadas.every(function(r){ return r.centroId===seleccionadas[0].centroId; })) recordarCentroImportacion(STATE.importEntidad, STATE.importBanco, seleccionadas[0].centroId);
     var esTarjeta = STATE.importEntidad === 'tarjeta';
     var nuevosMov = seleccionadas.map(function(r){
       return {

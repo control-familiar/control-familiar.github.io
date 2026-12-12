@@ -112,7 +112,7 @@ Pensado para el celular: el botón flotante **+ Efectivo** (abajo a la derecha) 
 1. Elegí la **Entidad**: Mercado Pago, Santander, Nación, Provincia, Macro, Galicia, Galicia (Excel), Tarjeta de Crédito o *Excel histórico* (ya categorizado). Ves los que están habilitados para tu familia; si te falta uno, pedíselo al soporte.
 2. Para *Tarjeta de Crédito* indicá además Banco, Vencimiento del resumen y, opcionalmente, la marca.
 3. Pegá el texto del resumen en el cuadro (en *Galicia (Excel)*, elegí el archivo) y tocá **Previsualizar**.
-4. Revisá la tabla: podés corregir centro, categoría y subcategoría de cada fila. Las **reglas de categorización** completan las que coincidan, y los **posibles duplicados** (mismo centro, contraparte, monto y fecha que algo ya cargado) quedan marcados.
+4. Revisá la tabla: podés corregir centro, categoría y subcategoría de cada fila. El **centro** viene elegido solo cuando se puede deducir: el de la misma entidad (cargá la *Entidad* de cada centro en ABM) y, si hay varios, el tuyo (Titular); si no, el último que usaste con esa entidad. Las **reglas de categorización** completan las que coincidan, y los **posibles duplicados** (mismo centro, contraparte, monto y fecha que algo ya cargado) quedan marcados.
 5. Confirmá para guardar.
 
 *Mercado Pago:* copiá lo que ves en **Actividad** (también se acepta lo copiado de la pestaña Movimientos, el formato anterior). No se importan los pagos con tarjeta de crédito (entran con el resumen de la tarjeta), las compras devueltas junto con su devolución, lo rechazado o cancelado ni lo que está en dólares; la pantalla avisa cuántos quedaron afuera y por qué.

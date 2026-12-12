@@ -169,7 +169,7 @@ Relevamiento (fase 6) y lo que se decidió:
 | R1 | "Venta USDT" se reconocía por el nombre de la categoría (o de una subcategoría) | Tipo de categoría `venta_usdt` ("Venta de USDT"), que se ofrece en el ABM solo con USDT prendido. **Una sola por familia** (la base lo impide). Sin compatibilidad con la subcategoría |
 | R2 | Todo ingreso de USDT contaba como Sueldo ("el sueldo de Ani") | Cuenta como sueldo solo si su categoría es de tipo Sueldo |
 | R3 | "Categoría B" de Monotributo en los textos | Textos genéricos ("el tope de tu categoría de Monotributo"); la clave conserva su nombre |
-| R4 | Centro por defecto al importar, por códigos `MPF`/`BSF`/`BNF`/`BPF` | Queda siempre vacío: lo elige quien importa |
+| R4 | Centro por defecto al importar, por códigos `MPF`/`BSF`/`BNF`/`BPF` | ~~Queda siempre vacío~~ → (revisada 2026-12-12) el centro de la entidad del importador (Entidad del centro o su nombre, sin los de solo dólares; Galicia (Excel) → Galicia, Tarjeta → el banco elegido); si hay varios, el del Titular = usuario logueado; si no, el último usado con ese importador en el dispositivo. Se puede cambiar por fila o para todas. `centroImportacionPorDefecto()` |
 | R5 | Centro de efectivo por defecto según el email | El de efectivo (Entidad "Efectivo") cuyo Titular es el usuario logueado; si no, el último usado en el dispositivo. Lista: solo efectivo + "Otro…" |
 | R6 | Titular del centro según la última letra del código | Usuario titular (fase 3, D5) |
 | R7 | Colores de vencimientos según días que faltan | Queda (diseño) |
