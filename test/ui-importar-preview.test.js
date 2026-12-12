@@ -97,3 +97,28 @@ describe('Importar: columnas de la previsualización', () => {
     expect(encabezados(win)).toEqual(['', 'Fecha', 'Fecha de consumo', 'Centro', 'Categoría', 'Subcategoría', 'Contraparte', 'Detalle', 'Cuotas', 'Monto', 'Regla']);
   });
 });
+
+describe('Importar: desmarcar los posibles duplicados', () => {
+  it('un botón destilda de una vez las filas marcadas como posible duplicado', async () => {
+    const win = loadApp();
+    seedBase(win);
+    win.STATE.movimientos = [{ id: 'ya', fecha: '2026-10-01', centroId: 'c-ef', categoriaId: '', subcategoriaId: '', proveedor: 'Kiosco', detalle: '', ingreso: 0, egreso: 100 }];
+    win.STATE.activeTab = 'importar';
+    win.STATE.importEntidad = 'santander';
+    win.STATE.importRaw = 'texto';
+    win.runParser = () => ({ rows: [
+      { fecha: '01-10-26', proveedor: 'Kiosco', tipo: '', monto: -100 },
+      { fecha: '02-10-26', proveedor: 'Panadería', tipo: '', monto: -50 },
+    ], error: null });
+    await win.handleAction('preview-import');
+    win.STATE.importPreview.forEach(r => { r.centroId = 'c-ef'; });  // el duplicado se detecta con el centro elegido
+    win.render();
+    const boton = () => win.document.querySelector('[data-action="import-desmarcar-duplicados"]');
+    expect(boton().textContent).toBe('Desmarcar el duplicado');
+    boton().click();
+    expect(win.STATE.importPreview.map(r => [r.proveedor, r.incluir])).toEqual([['Kiosco', false], ['Panadería', true]]);
+    expect(boton()).toBe(null);
+    expect(win.document.getElementById('app').textContent).toContain('Todos desmarcados.');
+    expect(win.document.getElementById('app').textContent).toContain('Importar 1 movimiento(s)');
+  });
+});

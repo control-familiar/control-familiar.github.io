@@ -2159,6 +2159,30 @@ function existeMovimientoIgual(fecha, centroId, proveedor, monto){
   });
 }
 
+// Posibles duplicados de las previsualizaciones de Importar (bancos/tarjetas y Excel histórico), por id de fila.
+function duplicadosImportPreview(){
+  return calcularDuplicados((STATE.importPreview||[]).map(function(r){
+    return { id:r.id, fecha:r.fecha, centroId:r.centroId, proveedor:r.proveedor, monto:r.monto };
+  }));
+}
+function duplicadosImportPreviewExcel(){
+  return calcularDuplicados((STATE.importPreviewExcel||[]).map(function(r){
+    var centro = STATE.centros.find(function(c){ return (c.codigo||'').toUpperCase() === (r.ccText||'').toUpperCase(); });
+    return { id:r.id, fecha:r.fecha, centroId: centro?centro.id:('__nuevo__'+(r.ccText||'').toUpperCase()), proveedor:r.proveedor, monto: r.ingreso>0?r.ingreso:-r.egreso };
+  }));
+}
+// Aviso de duplicados con el botón para desmarcarlos todos (solo si queda alguno tildado).
+function avisoDuplicadosImportHtml(filas, dupIds, accion){
+  var duplicados = filas.filter(function(r){ return dupIds[r.id]; });
+  if(!duplicados.length) return '';
+  var tildados = duplicados.filter(function(r){ return r.incluir; }).length;
+  return '<div class="msg err" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">'+
+    '<span><i class="bi bi-exclamation-triangle"></i> '+duplicados.length+' fila(s) marcada(s) como posible duplicado (mismo Centro, fecha y monto que otro movimiento). Revisalas antes de confirmar.</span>'+
+    (tildados ? '<button class="secondary" data-action="'+accion+'" style="font-size:12px;padding:5px 10px">Desmarcar '+(tildados===1 ? 'el duplicado' : 'los '+tildados+' duplicados')+'</button>'
+      : '<span style="font-size:12px">Todos desmarcados.</span>')+
+  '</div>';
+}
+
 // Recibe una lista normalizada [{id, fecha, centroId, proveedor, monto}] y devuelve un mapa
 // id -> true para las filas que son posible duplicado: ya existe un movimiento igual guardado,
 // o se repite otra fila del mismo lote pegado (p. ej. el usuario pegó el resumen dos veces).
@@ -3715,9 +3739,7 @@ function renderImportar(){
     var centroOpts = centrosOrdenados().map(function(c){ return '<option value="'+c.id+'">'+esc(c.codigo)+'</option>'; }).join('');
     var catOpts = categoriasOrdenadas().map(function(c){ return '<option value="'+c.id+'">'+esc(c.nombre)+'</option>'; }).join('');
 
-    var dupIds = calcularDuplicados(STATE.importPreview.map(function(r){
-      return { id:r.id, fecha:r.fecha, centroId:r.centroId, proveedor:r.proveedor, monto:r.monto };
-    }));
+    var dupIds = duplicadosImportPreview();
 
     // Fecha de consumo y Cuotas solo las completan los resúmenes de tarjeta: en las cuentas no se muestran.
     var previewEsTarjeta = STATE.importEntidad==='tarjeta';
@@ -3751,7 +3773,6 @@ function renderImportar(){
     }).join('');
 
     var incluidos = STATE.importPreview.filter(function(r){return r.incluir;}).length;
-    var duplicados = STATE.importPreview.filter(function(r){return dupIds[r.id];}).length;
 
     previewHtml = ''+
     '<div class="card">'+
@@ -3764,7 +3785,7 @@ function renderImportar(){
     '</div>'+
     '<div class="card">'+
       '<h3>Previsualización ('+STATE.importPreview.length+' movimiento(s), '+incluidos+' seleccionado(s))</h3>'+
-      (duplicados>0 ? '<div class="msg err"><i class="bi bi-exclamation-triangle"></i> '+duplicados+' fila(s) marcada(s) como posible duplicado (mismo Centro, fecha y monto que otro movimiento). Revisalas antes de confirmar.</div>' : '')+
+      avisoDuplicadosImportHtml(STATE.importPreview, dupIds, 'import-desmarcar-duplicados')+
       '<table id="import-preview-table" class="table'+(previewEsTarjeta?' con-tarjeta':'')+'"><colgroup><col class="c-chk"><col class="c-fecha">'+(previewEsTarjeta?'<col class="c-fecha-consumo">':'')+
         '<col class="c-centro"><col class="c-cat"><col class="c-sub"><col class="c-prov"><col class="c-det">'+(previewEsTarjeta?'<col class="c-cuotas">':'')+'<col class="c-monto"><col class="c-regla"></colgroup>'+
       '<thead><tr><th></th><th>Fecha</th>'+(previewEsTarjeta?'<th>Fecha de consumo</th>':'')+'<th>Centro</th><th>Categoría</th><th>Subcategoría</th><th>Contraparte</th><th>Detalle</th>'+(previewEsTarjeta?'<th>Cuotas</th>':'')+'<th class="num">Monto</th><th title="Guardar la relación contraparte → categoría como regla para futuras importaciones">Regla</th></tr></thead>'+
@@ -3778,10 +3799,7 @@ function renderImportar(){
 
   var previewExcelHtml = '';
   if(STATE.importPreviewExcel){
-    var dupIdsExcel = calcularDuplicados(STATE.importPreviewExcel.map(function(r){
-      var centro = STATE.centros.find(function(c){ return (c.codigo||'').toUpperCase() === (r.ccText||'').toUpperCase(); });
-      return { id:r.id, fecha:r.fecha, centroId: centro?centro.id:('__nuevo__'+(r.ccText||'').toUpperCase()), proveedor:r.proveedor, monto: r.ingreso>0?r.ingreso:-r.egreso };
-    }));
+    var dupIdsExcel = duplicadosImportPreviewExcel();
 
     var rowsExcel = STATE.importPreviewExcel.map(function(r){
       var esDup = !!dupIdsExcel[r.id];
@@ -3804,13 +3822,12 @@ function renderImportar(){
     var incluidosExcel = STATE.importPreviewExcel.filter(function(r){return r.incluir;}).length;
     var nuevosCC = STATE.importPreviewExcel.filter(function(r){return !r.ccExists;}).length;
     var nuevasCat = STATE.importPreviewExcel.filter(function(r){return !r.catExists;}).length;
-    var duplicadosExcel = STATE.importPreviewExcel.filter(function(r){return dupIdsExcel[r.id];}).length;
 
     previewExcelHtml = ''+
     '<div class="card">'+
       '<h3>Previsualización ('+STATE.importPreviewExcel.length+' movimiento(s), '+incluidosExcel+' seleccionado(s))</h3>'+
       (nuevosCC>0||nuevasCat>0 ? '<div class="msg ok">Se van a crear automáticamente: '+nuevosCC+' Centro(s) de Costo nuevo(s), '+nuevasCat+' Categoría(s) nueva(s) (marcados en rojo abajo). Revisá que no sean errores de tipeo antes de confirmar.</div>' : '')+
-      (duplicadosExcel>0 ? '<div class="msg err"><i class="bi bi-exclamation-triangle"></i> '+duplicadosExcel+' fila(s) marcada(s) como posible duplicado (mismo Centro, fecha y monto que otro movimiento). Revisalas antes de confirmar.</div>' : '')+
+      avisoDuplicadosImportHtml(STATE.importPreviewExcel, dupIdsExcel, 'import-excel-desmarcar-duplicados')+
       '<table id="import-preview-excel-table" class="table"><thead><tr><th></th><th>Fecha</th><th>CC</th><th>Categoría</th><th>Subcategoría</th><th>Contraparte</th><th>Detalle</th><th class="num">Ingreso</th><th class="num">Egreso</th></tr></thead>'+
       '<tbody>'+rowsExcel+'</tbody></table>'+
       '<div class="fields-row" style="margin-top:14px">'+
@@ -7307,6 +7324,12 @@ async function handleAction(action, id){
       var omitTexto = res.omitidasTexto || res.omitidas+' fila(s) en dólares no se importaron (esta entidad solo carga montos en pesos); cargalas manualmente si corresponde.';
       STATE.importMsg = STATE.importMsg ? {type: STATE.importMsg.type, text: STATE.importMsg.text+' '+omitTexto} : {type:'ok', text: omitTexto};
     }
+    render(); return;
+  }
+  if(action==='import-desmarcar-duplicados' || action==='import-excel-desmarcar-duplicados'){
+    var filasDup = action==='import-desmarcar-duplicados' ? STATE.importPreview : STATE.importPreviewExcel;
+    var idsDup = action==='import-desmarcar-duplicados' ? duplicadosImportPreview() : duplicadosImportPreviewExcel();
+    (filasDup||[]).forEach(function(r){ if(idsDup[r.id]) r.incluir = false; });
     render(); return;
   }
   if(action==='cancel-import'){ STATE.importPreview = null; STATE.importPreviewExcel = null; STATE.importMsg = null; render(); return; }
