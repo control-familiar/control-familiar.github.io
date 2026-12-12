@@ -107,13 +107,15 @@ Pensado para el celular: el botón flotante **+ Efectivo** (abajo a la derecha) 
 
 **Importar** convierte el texto copiado de un resumen en movimientos.
 
-1. Elegí la **Entidad**: Mercado Pago, Santander, Nación, Provincia, Macro, Galicia, Tarjeta de Crédito o *Excel histórico* (ya categorizado). Ves los que están habilitados para tu familia; si te falta uno, pedíselo al soporte.
+1. Elegí la **Entidad**: Mercado Pago, Santander, Nación, Provincia, Macro, Galicia, Galicia (Excel), Tarjeta de Crédito o *Excel histórico* (ya categorizado). Ves los que están habilitados para tu familia; si te falta uno, pedíselo al soporte.
 2. Para *Tarjeta de Crédito* indicá además Banco, Vencimiento del resumen y, opcionalmente, la marca.
-3. Pegá el texto del resumen en el cuadro y tocá **Previsualizar**.
+3. Pegá el texto del resumen en el cuadro (en *Galicia (Excel)*, elegí el archivo) y tocá **Previsualizar**.
 4. Revisá la tabla: podés corregir centro, categoría y subcategoría de cada fila. Las **reglas de categorización** completan las que coincidan, y los **posibles duplicados** (mismo centro, contraparte, monto y fecha que algo ya cargado) quedan marcados.
 5. Confirmá para guardar.
 
 *Mercado Pago:* copiá lo que ves en **Actividad** (también se acepta lo copiado de la pestaña Movimientos, el formato anterior). No se importan los pagos con tarjeta de crédito (entran con el resumen de la tarjeta), las compras devueltas junto con su devolución, lo rechazado o cancelado ni lo que está en dólares; la pantalla avisa cuántos quedaron afuera y por qué.
+
+*Galicia (Excel):* subí el Excel del extracto (*Extracto_….xlsx*) que descargás desde los movimientos de la cuenta, sin abrirlo ni copiar nada. Trae más información que el texto copiado de la web: la Contraparte es el nombre de quien recibe o envía la plata (si solo figura el CUIT, como en algunas transferencias, va el CUIT, así podés armarle una regla), y el Detalle lleva el tipo de movimiento, el CUIT, el concepto y el banco. Si el extracto es de una cuenta en dólares, no se importa.
 
 *Tarjeta Galicia:* copiá el detalle de consumos del resumen (PDF), aunque arrastre encabezados y pies de página. Los consumos en dólares o en otra moneda extranjera no se importan (la pantalla avisa cuántos); los impuestos y percepciones del final entran uno por línea, y cada consumo lleva en Detalle la tarjeta y su titular (*Tarjeta 1234 · NOMBRE*).
 

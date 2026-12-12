@@ -399,6 +399,84 @@ describe('parseGalicia (cuenta)', () => {
   });
 });
 
+// Filas como las devuelve leerFilasXlsx del "Extracto_<nro>.xlsx" de Galicia: mismo formato que un extracto
+// real, con nombres, CUITs, CBUs y montos inventados.
+function extractoGalicia(titulo, movimientos) {
+  return [
+    [titulo], ['Nro. de Cuenta: ...1234567'], ['Fecha Actual: 9/12/2026'], ['Hora Actual: 19:13'],
+    ['Intervalo de Consulta: del 09/06/2026 al 10/12/2026'],
+    ['Fecha', 'Movimiento', 'Débito', 'Crédito', 'Saldo Parcial', 'Comentarios'],
+    ...movimientos
+  ];
+}
+
+describe('parseGaliciaExcel', () => {
+  it('toma Contraparte del nombre (o del CUIT, o del tipo) y arma el Detalle sin CBU, tarjetas ni operaciones', () => {
+    const res = win.parseGaliciaExcel(extractoGalicia('Banco Galicia - Caja Ahorro Pesos', [
+      ['09/12/2026', 'TRANSFERENCIA A TERCEROS\n Juana Pérez\n 27111111118\n VARIOS\n MERCADO LIBRE SRL', '-166.230,00', '0,00', '23721,01', ''],
+      ['09/12/2026', 'RESCATE FIMA\n FIMA PREMIUM CLASE A\n Nro Operacion: 265549892', '0,00', '300.000,00', '189951,01', ''],
+      ['05/12/2026', 'DEB. AUTOM. DE SERV.\n SEGUROS SA\n SEGUROS PE\n 000999920261220\n 01804024387-05/12/2026', '-35.025,62', '0,00', '1', ''],
+      ['03/12/2026', 'TRANSFERENCIA A TERCEROS\n NO  27222222226\n 0140000000000000000001\n LINK\n VARIOS\n 4425XXXXXXXXXX40', '-60.000,00', '0,00', '1', 'alquiler'],
+      ['02/12/2026', 'DEBITO DEBIN RECURRENTE\n 0168888100000000000001\n 30333333331\n 3D5W612EWK5D5RWG2GXYVR\n VARIOS', '-94.270,00', '0,00', '1', ''],
+      ['01/12/2026', 'PAGO TARJETA VISA\n DEBITO AUTOMATICO AL VENCIMIENTO\n 0230000000VISA', '-162.934,25', '0,00', '1', ''],
+      ['18/09/2026', 'COMPRA DEBITO\n MERPAGO*CAFETERIA\n 4425XXXXXXXXXX40\n A279', '-46.100,00', '0,00', '1', ''],
+      ['16/09/2026', 'INTERES CAPITALIZADO\n Septiembre 2026', '0,00', '2,59', '1', ''],
+    ]));
+    expect(res.error).toBe(null);
+    expect(res.omitidas).toBe(0);
+    expect(res.rows.map(r => [r.fecha, r.proveedor, r.tipo, r.monto])).toEqual([
+      ['09-12-26', 'Juana Pérez', 'TRANSFERENCIA A TERCEROS · 27111111118 · VARIOS · MERCADO LIBRE SRL', -166230],
+      ['09-12-26', 'RESCATE FIMA', 'FIMA PREMIUM CLASE A', 300000],
+      ['05-12-26', 'SEGUROS SA', 'DEB. AUTOM. DE SERV. · SEGUROS PE', -35025.62],
+      ['03-12-26', '27222222226', 'TRANSFERENCIA A TERCEROS · LINK · VARIOS · alquiler', -60000],
+      ['02-12-26', '30333333331', 'DEBITO DEBIN RECURRENTE · VARIOS', -94270],
+      ['01-12-26', 'PAGO TARJETA VISA', 'DEBITO AUTOMATICO AL VENCIMIENTO', -162934.25],
+      ['18-09-26', 'MERPAGO*CAFETERIA', 'COMPRA DEBITO · A279', -46100],
+      ['16-09-26', 'INTERES CAPITALIZADO', 'Septiembre 2026', 2.59],
+    ]);
+    expect(res.rows[0]).toMatchObject({ ingreso: '', egreso: '166.230,00' });
+    expect(res.rows[1]).toMatchObject({ ingreso: '300.000,00', egreso: '' });
+  });
+
+  it('acepta montos numéricos y columnas en otro orden', () => {
+    const res = win.parseGaliciaExcel([
+      ['Crédito', 'Fecha', 'Debito', 'Movimiento'],
+      [1500.5, '1/9/2026', 0, 'TRANSFERENCIA DE TERCEROS\n EMPRESA SA\n 30444444449'],
+    ]);
+    expect(res.rows.map(r => [r.fecha, r.proveedor, r.monto])).toEqual([['01-09-26', 'EMPRESA SA', 1500.5]]);
+  });
+
+  it('si la cuenta es en dólares, omite todo y lo cuenta', () => {
+    const res = win.parseGaliciaExcel(extractoGalicia('Banco Galicia - Caja Ahorro Dólares', [
+      ['09/12/2026', 'TRANSFERENCIA A TERCEROS\n Juana Pérez\n 27111111118', '-100,00', '0,00', '1', ''],
+    ]));
+    expect(res.rows).toEqual([]);
+    expect(res.omitidas).toBe(1);
+  });
+
+  it('avisa si el archivo no es un extracto o no tiene movimientos', () => {
+    expect(win.parseGaliciaExcel([['Periodo', 'Cuenta'], ['x', 'y']]).error).toContain('no parece un extracto de Galicia');
+    expect(win.parseGaliciaExcel(extractoGalicia('Banco Galicia - Caja Ahorro Pesos', [])).error).toContain('No se encontró ningún movimiento');
+  });
+});
+
+describe('leerFilasXlsx', () => {
+  it('devuelve las filas de la primera hoja como texto, números o fecha dd/mm/aaaa', async () => {
+    const valores = [
+      [, 'Fecha', 'Movimiento', 'Débito'],
+      [, new win.Date(Date.UTC(2026, 11, 9)), { richText: [{ text: 'TRANSFERENCIA' }, { text: '\n Juana' }] }, { formula: 'A1', result: -10 }],
+    ];
+    win.ExcelJS = { Workbook: function () {
+      this.worksheets = [{ eachRow: (_opc, cb) => valores.forEach((v, i) => cb({ values: v }, i + 1)) }];
+      this.xlsx = { load: () => Promise.resolve() };
+    } };
+    expect(await win.leerFilasXlsx(new ArrayBuffer(0))).toEqual([
+      ['Fecha', 'Movimiento', 'Débito'],
+      ['09/12/2026', 'TRANSFERENCIA\n Juana', -10],
+    ]);
+  });
+});
+
 describe('parseSantander (cuenta)', () => {
   it('agrupa por bloques de fecha y extrae proveedor desde "De X/Y" o desde el tipo', () => {
     const raw = [

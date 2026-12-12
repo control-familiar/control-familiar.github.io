@@ -24,7 +24,7 @@ var sb = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_A
 }) : null;
 
 var STATE = { centros: [], categorias: [], subcategorias: [], movimientos: [], vencimientos: [], vencRecurrentes: [], vencDraft: null, usdtMovimientos: [], movimientosUsd: [], deudas: [], facturas: [], configuracion: [], facturaLoadingId:null, activeTab: 'resumen', editing: null, ready:false,
-  importEntidad:'mp', importBanco:'nacion', importVencimiento:'', importTarjetaMarca:'', importRaw:'', importPreview:null, importPreviewExcel:null, importMsg:null,
+  importEntidad:'mp', importBanco:'nacion', importVencimiento:'', importTarjetaMarca:'', importRaw:'', importArchivoNombre:'', importArchivoFilas:null, importPreview:null, importPreviewExcel:null, importMsg:null,
   bulkColorCatMsg:null, bulkColorCatAbierto:false, confirmState:null, subDeleteState:null, vencPagarState:null, movFormMsg:null, movFieldErrors:null,
   filtros:{centro:[], categoria:[], subcategoria:[], mes:[], dia:'', texto:'', soloIncompletos:false, soloTarjeta:false},
   resumenFiltros:{centro:[], categoria:[], mes:[fechaHoyISO().slice(0,7)], vista:'categoria'}, filtrosResumenAbiertos:null, multiSelectAbierto:null, multiSelectBusqueda:'', abmSubTab:'categorias', grillaRango:'3m',
@@ -1655,6 +1655,103 @@ function parseGalicia(raw){
   return { rows: rows, omitidas: omitidas };
 }
 
+// Galicia (Excel): el extracto "Extracto_<nro>.xlsx" que se descarga de los movimientos de la cuenta. Se sube
+// el archivo (lo lee leerFilasXlsx) y esto recibe sus filas. Las columnas se ubican por el encabezado (Fecha,
+// Movimiento, Débito, Crédito, Comentarios); "Saldo Parcial" se ignora. "Movimiento" trae varias líneas: el
+// tipo y, debajo, nombre, CUIT, CBU, concepto, banco... Contraparte = el nombre (la línea antes del CUIT, o
+// la segunda en débitos automáticos y compras con débito); si solo hay CUIT ("NO  27051938653" en las
+// transferencias por LINK), el CUIT, para que las reglas lo reconozcan; si no hay contraparte (rescate FIMA,
+// extracción, interés), el tipo. El Detalle lleva el tipo y las demás líneas, sin CBU, tarjetas ni números de
+// operación. Si el título dice que la cuenta es en dólares, se omite todo y se avisa.
+function parseGaliciaExcel(filas){
+  function texto(v){ return v==null ? '' : String(v); }
+  function normal(v){ return texto(v).normalize('NFD').replace(/[̀-ͯ]/g,'').trim().toLowerCase(); }
+  function monto(v){ return typeof v==='number' ? v : (parseMonto(texto(v).trim()) || 0); }
+  var iEnc = -1, col = {};
+  for(var i=0; i<filas.length && iEnc===-1; i++){
+    var enc = (filas[i]||[]).map(normal);
+    if(enc.indexOf('fecha')!==-1 && enc.indexOf('movimiento')!==-1 && enc.indexOf('debito')!==-1 && enc.indexOf('credito')!==-1){
+      iEnc = i;
+      col = { fecha: enc.indexOf('fecha'), mov: enc.indexOf('movimiento'), debito: enc.indexOf('debito'),
+        credito: enc.indexOf('credito'), coment: enc.indexOf('comentarios') };
+    }
+  }
+  if(iEnc===-1) return { rows: [], omitidas: 0, error: 'El archivo no parece un extracto de Galicia: no tiene las columnas Fecha, Movimiento, Débito y Crédito.' };
+  var enDolares = filas.slice(0, iEnc).some(function(f){ return /d[oó]lares|u\$s/i.test((f||[]).map(texto).join(' ')); });
+  var reCuit = /^\d{11}$/;
+  function esRuido(l){
+    return /operaci[oó]n/i.test(l) ||                // "Nro Operacion: 265549892", "OPERACION 8105346557"
+      /^\d{4}X+\d+$/i.test(l) ||                     // tarjeta "4425XXXXXXXXXX40"
+      (/^[\d\-\/]+$/.test(l) && !reCuit.test(l)) ||  // CBU y números de referencia
+      /^\d{6,}[A-Z]+$/.test(l) ||                    // "0230835135VISA"
+      (/^[A-Z0-9]{20,}$/.test(l) && /\d/.test(l));   // id de DEBIN
+  }
+  var rows = [], omitidas = 0;
+  filas.slice(iEnc+1).forEach(function(f){
+    f = f || [];
+    var fm = texto(f[col.fecha]).trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if(!fm) return;
+    var importe = monto(f[col.credito]) - Math.abs(monto(f[col.debito]));
+    if(!importe) return;
+    if(enDolares){ omitidas++; return; }
+    var lineas = texto(f[col.mov]).split(/\r?\n/).map(function(l){ return l.replace(/\s+/g,' ').trim(); }).filter(Boolean);
+    var tipo = lineas[0] || 'Movimiento';
+    var resto = lineas.slice(1);
+    var iProv = -1;
+    var mLink = resto.length ? resto[0].match(/^[A-Z]{2} (\d{11})$/) : null;
+    if(mLink){ resto[0] = mLink[1]; iProv = 0; }
+    else {
+      var iCuit = resto.findIndex(function(l){ return reCuit.test(l); });
+      if(iCuit>0 && /[a-z]/i.test(resto[iCuit-1]) && !esRuido(resto[iCuit-1])) iProv = iCuit-1;
+      else if(iCuit!==-1) iProv = iCuit;
+      else if(/^(DEB\. AUTOM|COMPRA DEBITO)/i.test(tipo) && resto.length) iProv = 0;
+    }
+    var proveedor = iProv!==-1 ? resto[iProv] : tipo;
+    var detalle = (iProv!==-1 ? [tipo] : []).concat(resto.filter(function(l, k){ return k!==iProv && !esRuido(l); }));
+    var comentario = col.coment!==-1 ? texto(f[col.coment]).trim() : '';
+    if(comentario) detalle.push(comentario);
+    rows.push({
+      fecha: ('0'+fm[1]).slice(-2)+'-'+('0'+fm[2]).slice(-2)+'-'+fm[3].slice(2),
+      proveedor: proveedor,
+      tipo: detalle.join(' · '),
+      monto: importe,
+      ingreso: importe>0 ? formatMonto(importe) : '',
+      egreso: importe<0 ? formatMonto(importe) : ''
+    });
+  });
+  if(!rows.length && !omitidas) return { rows: [], omitidas: 0, error: 'No se encontró ningún movimiento en el archivo.' };
+  return { rows: rows, omitidas: omitidas, error: null };
+}
+
+// Lee la primera hoja de un .xlsx (con ExcelJS, que ya se carga para exportar) y devuelve sus filas como
+// arrays de valores: texto, número, o la fecha como "dd/mm/aaaa".
+function valorCeldaXlsx(v){
+  if(v==null) return '';
+  if(Object.prototype.toString.call(v)==='[object Date]'){
+    return ('0'+v.getUTCDate()).slice(-2)+'/'+('0'+(v.getUTCMonth()+1)).slice(-2)+'/'+v.getUTCFullYear();
+  }
+  if(typeof v==='object'){
+    if(v.richText) return v.richText.map(function(t){ return t.text||''; }).join('');
+    if('result' in v) return valorCeldaXlsx(v.result);
+    return v.text!=null ? String(v.text) : '';
+  }
+  return v;
+}
+function leerFilasXlsx(buffer){
+  var wb = new window.ExcelJS.Workbook();
+  return wb.xlsx.load(buffer).then(function(){
+    var hoja = wb.worksheets[0];
+    var filas = [];
+    if(!hoja) return filas;
+    hoja.eachRow({includeEmpty:false}, function(row){
+      var fila = [];
+      for(var c=1; c<row.values.length; c++) fila.push(valorCeldaXlsx(row.values[c]));
+      filas.push(fila);
+    });
+    return filas;
+  });
+}
+
 function extraerProveedorSantander(tipo, detalle){
   var m = detalle.match(/^(De|A)\s+(.+)$/i);
   if(m){
@@ -1908,7 +2005,7 @@ function parseExcelHistorico(raw){
 // Importadores (D7): las filas de la tabla "importadores" se conectan por código con su parser. Los de
 // tarjeta ("tarjeta_<banco>") se eligen en pantalla como "Tarjeta de Crédito" + banco. Agregar un banco =
 // parser acá + fila en la tabla (schema.sql).
-var PARSERS_IMPORTACION = ['mp', 'santander', 'nacion', 'provincia', 'macro', 'galicia',
+var PARSERS_IMPORTACION = ['mp', 'santander', 'nacion', 'provincia', 'macro', 'galicia', 'galicia_excel',
   'tarjeta_nacion', 'tarjeta_santander', 'tarjeta_provincia', 'tarjeta_mercadopago', 'tarjeta_galicia', 'excel'];
 function esImportadorTarjeta(codigo){ return codigo.indexOf('tarjeta_')===0; }
 var IMPORTADORES_SIN_PARSER_AVISADOS = {};
@@ -1928,9 +2025,25 @@ function importadoresVisibles(){
   });
 }
 
+// Galicia (Excel): al elegir el archivo se leen sus filas; "Previsualizar" las pasa por parseGaliciaExcel.
+function cargarArchivoImportacion(archivo){
+  STATE.importArchivoNombre = ''; STATE.importArchivoFilas = null; STATE.importPreview = null; STATE.importMsg = null;
+  if(!archivo){ render(); return Promise.resolve(); }
+  return archivo.arrayBuffer().then(leerFilasXlsx).then(function(filas){
+    STATE.importArchivoNombre = archivo.name; STATE.importArchivoFilas = filas;
+  }).catch(function(e){
+    STATE.importMsg = {type:'err', text:'No se pudo leer el archivo ('+(e && e.message || e)+'). ¿Es el .xlsx que descargaste de Galicia?'};
+  }).then(function(){ render(); });
+}
+
 function runParser(){
   var entidad = STATE.importEntidad;
   var raw = STATE.importRaw || '';
+  if(entidad === 'galicia_excel'){
+    if(!STATE.importArchivoFilas) return { rows: [], error: 'Elegí el archivo del extracto primero.' };
+    var resGaliciaExcel = parseGaliciaExcel(STATE.importArchivoFilas);
+    return { rows: resGaliciaExcel.rows, error: resGaliciaExcel.error, omitidas: resGaliciaExcel.omitidas };
+  }
   if(!raw.trim()) return { rows: [], error: 'Pegá el texto del resumen primero.' };
   if(entidad === 'mp'){
     var resMpCuenta = parseMercadoPago(raw);
@@ -3172,8 +3285,12 @@ function renderImportar(){
       subFieldsHtml+
     '</div>'+
     excelHint+
-    '<div class="field" style="margin-top:10px"><label>Texto del resumen</label>'+
-    '<textarea id="imp-raw" rows="8" style="width:100%;font-family:\'Geist Mono\',ui-monospace,Consolas,monospace;font-size:12px" placeholder="Pegá acá el texto copiado del resumen...">'+esc(STATE.importRaw||'')+'</textarea></div>'+
+    (e==='galicia_excel'
+      ? '<div class="field" style="margin-top:10px"><label>Archivo del extracto (.xlsx)</label>'+
+        '<input type="file" id="imp-archivo" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">'+
+        '<div class="card-nota" style="margin:4px 0 0">'+(STATE.importArchivoNombre ? 'Elegido: <b>'+esc(STATE.importArchivoNombre)+'</b>' : 'Subí el Excel (Extracto_….xlsx) que descargás de los movimientos de tu cuenta en Galicia.')+'</div></div>'
+      : '<div class="field" style="margin-top:10px"><label>Texto del resumen</label>'+
+        '<textarea id="imp-raw" rows="8" style="width:100%;font-family:\'Geist Mono\',ui-monospace,Consolas,monospace;font-size:12px" placeholder="Pegá acá el texto copiado del resumen...">'+esc(STATE.importRaw||'')+'</textarea></div>')+
     '<div class="fields-row" style="margin-top:10px"><button data-action="preview-import">Previsualizar</button></div>'+
   '</div>';
 
@@ -5408,6 +5525,8 @@ function bindEvents(){
   if(impTarjetaMarca){ impTarjetaMarca.addEventListener('input', function(){ STATE.importTarjetaMarca = impTarjetaMarca.value; }); }
   var impRaw = document.getElementById('imp-raw');
   if(impRaw){ impRaw.addEventListener('input', function(){ STATE.importRaw = impRaw.value; }); }
+  var impArchivo = document.getElementById('imp-archivo');
+  if(impArchivo){ impArchivo.addEventListener('change', function(){ cargarArchivoImportacion(impArchivo.files && impArchivo.files[0]); }); }
 
   var previewTable = document.getElementById('import-preview-table');
   if(previewTable){
@@ -6896,7 +7015,7 @@ async function handleAction(action, id){
           nuevasReglas++;
         }
       }
-      STATE.importPreview = null; STATE.importRaw = '';
+      STATE.importPreview = null; STATE.importRaw = ''; STATE.importArchivoNombre = ''; STATE.importArchivoFilas = null;
       STATE.importMsg = {type:'ok', text: seleccionadas.length+' movimiento(s) importado(s) correctamente.'+(nuevasReglas ? ' Se guardaron '+nuevasReglas+' regla(s) de categorización nueva(s).' : '')};
       STATE.activeTab = 'movimientos'; STATE.editing = null;
     }catch(e){ STATE.dbError = 'No se pudo completar la importación: '+(e.message||e); }

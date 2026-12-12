@@ -191,10 +191,15 @@ En la base, no en el código:
 - El parser de cada banco sigue siendo JavaScript en `app.js`; se conecta con la fila por `codigo`
   (`'santander'` → `parseSantander`). Agregar un banco = parser en el código + migración que inserta la fila.
 - Casos borde: fila sin parser en el código → no se muestra (y se avisa en consola); parser sin fila → no aparece.
-- **Una fila por cada forma de importar** (I1): `mp`, `santander`, `nacion`, `provincia`, `macro`, `galicia`, los resúmenes de tarjeta
+- **Una fila por cada forma de importar** (I1): `mp`, `santander`, `nacion`, `provincia`, `macro`, `galicia`, `galicia_excel`, los resúmenes de tarjeta
   `tarjeta_nacion`, `tarjeta_santander`, `tarjeta_provincia`, `tarjeta_mercadopago`, `tarjeta_galicia` y `excel` (Excel histórico, I4).
   En Importar los de tarjeta (prefijo `tarjeta_`) se eligen como "Tarjeta de Crédito" + banco; esa opción aparece si
   hay alguno visible y la función Tarjetas está prendida. En `app.js`: `PARSERS_IMPORTACION` e `importadoresVisibles()`.
+- **Galicia (Excel)** (`galicia_excel`): en vez de pegar texto se **sube el .xlsx** del extracto (lo lee ExcelJS, el
+  mismo que exporta). Contraparte = el nombre de la contraparte; si solo viene el CUIT (transferencias por LINK), el
+  CUIT, para que las reglas lo reconozcan; si no hay contraparte (rescate FIMA, extracción, interés), el tipo. El
+  Detalle lleva el tipo y el resto de las líneas (CUIT, concepto, banco), sin CBU, números de tarjeta ni de operación.
+  Si el extracto es de una cuenta en dólares, se omite todo y se avisa. El importador `galicia` (texto pegado) queda.
 - **Tarjeta Galicia** (`tarjeta_galicia`): los consumos en dólares u otra moneda extranjera se omiten y se avisan (como
   Mercado Pago); impuestos y percepciones, uno por línea en pesos; la tarjeta y su titular ("Tarjeta 9359 · NOMBRE") van
   al Detalle; la marca no se toma del texto, se escribe a mano como en los otros bancos.

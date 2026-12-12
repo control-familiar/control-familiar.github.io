@@ -415,6 +415,7 @@ insert into importadores (codigo, nombre, orden) values
   ('provincia', 'Provincia', 4),
   ('macro', 'Macro', 5),
   ('galicia', 'Galicia', 6),
+  ('galicia_excel', 'Galicia (Excel)', 7),
   ('tarjeta_nacion', 'Nación', 11),
   ('tarjeta_santander', 'Santander', 12),
   ('tarjeta_provincia', 'Provincia', 13),
